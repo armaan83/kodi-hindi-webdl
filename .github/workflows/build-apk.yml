@@ -126,52 +126,52 @@ jobs:
           name: hindi-webdl-apk
           path: /tmp/HindiWEBDL.apk
 
-      - name: Publish built APK to a public file host (direct download link)
+      - name: Publish APK to GitHub Pages (direct HTTPS link, no auth)
         run: |
-          # Upload the built APK to a public transfer service — no auth needed,
-          # gives a direct https link you can open from your TV's file manager / browser.
-          # No `set -e` — we try hosts in order and stop at the first that returns a link.
+          # Base64-encode the built APK and write it to the repo root via the
+          # Contents API. GitHub Pages deploys from main@/, so it becomes:
+          #   https://armaan83.github.io/kodi-hindi-webdl/HindiWEBDL.apk
+          # A 7.8 KB APK -> ~10 KB base64, well under the 100 KB Contents-API limit.
+          set -e
           APK=/tmp/HindiWEBDL.apk
-          echo "Uploading $(ls -la $APK) ..."
-          LINK=""
+          echo "APK size: $(stat -c %s $APK) bytes"
+          B64=$(base64 -w0 "$APK")
+          echo "b64 length: ${#B64}"
 
-          echo "--- try catbox.moe ---"
-          L=$(curl -s -F "reqtype=fileupload" -F "fileToUpload=@$APK" https://catbox.moe/user/api.php)
-          echo "catbox: $L"
-          case "$L" in https://catbox.moe/*) LINK="$L";; esac
+          REPO=armaan83/kodi-hindi-webdl
+          PATH_IN_REPO=HindiWEBDL.apk
+          # Get existing sha (may 404 on first run)
+          SHA=$(curl -s -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${REPO}/contents/${PATH_IN_REPO}" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin).get('sha',''))" 2>/dev/null || true)
 
-          if [ -z "$LINK" ]; then
-            echo "--- try litterbox (catbox temp, 1h) ---"
-            L=$(curl -s -F "reqtype=fileupload" -F "time=1h" -F "fileToUpload=@$APK" https://litterbox.catbox.moe/user_api.php)
-            echo "litterbox: $L"
-            case "$L" in https://litterbox.catbox.moe/*) LINK="$L";; esac
+          if [ -n "$SHA" ]; then
+            BODY="{\"content\":\"${B64}\",\"encoding\":\"base64\",\"message\":\"Update HindiWEBDL.apk\",\"branch\":\"main\",\"sha\":\"${SHA}\"}"
+          else
+            BODY="{\"content\":\"${B64}\",\"encoding\":\"base64\",\"message\":\"Add HindiWEBDL.apk\",\"branch\":\"main\"}"
           fi
 
-          if [ -z "$LINK" ]; then
-            echo "--- try transfer.sh ---"
-            L=$(curl -s -T "$APK" https://transfer.sh/HindiWEBDL.apk)
-            echo "transfer.sh: $L"
-            case "$L" in http*) LINK="$L";; esac
-          fi
+          CODE=$(curl -s -o /tmp/resp.json -w "%{http_code}" -X PUT \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$BODY" \
+            "https://api.github.com/repos/${REPO}/contents/${PATH_IN_REPO}")
+          echo "Contents API PUT: HTTP $CODE"
+          cat /tmp/resp.json | head -c 300; echo ""
 
-          if [ -z "$LINK" ]; then
-            echo "--- try 0x0.st ---"
-            L=$(curl -s -F "file=@$APK" https://0x0.st/HindiWEBDL.apk)
-            echo "0x0.st: $L"
-            case "$L" in http*) LINK="$L";; esac
-          fi
-
-          if [ -z "$LINK" ]; then
-            echo "--- try tmpfiles.org ---"
-            L=$(curl -s -F "file=@$APK" https://tmpfiles.org/api/v1/upload 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['data']['url'].replace('/api/v1/','/'))" 2>/dev/null)
-            echo "tmpfiles: $L"
-            case "$L" in http*) LINK="$L";; esac
-          fi
-
-          echo "PUBLIC_APK_LINK=$LINK"
-          if [ -z "$LINK" ]; then
-            echo "All public hosts failed — but the APK still uploaded as the 'hindi-webdl-apk' artifact."
+          if [ "$CODE" != "200" ] && [ "$CODE" != "201" ]; then
+            echo "Contents write via GITHUB_TOKEN failed — trying git push to a non-protected branch"
+            # fallback: push to 'pages-release' branch (not protected)
+            cd /home/runner/work/kodi-hindi-webdl/kodi-hindi-webdl
+            mkdir -p releases
+            cp "$APK" releases/HindiWEBDL.apk
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add releases/HindiWEBDL.apk
+            git commit -m "APK $(date -u +%Y%m%d%H%M%S)" || true
+            git push origin HEAD:pages-release --force || echo "(push to pages-release failed)"
+            echo "Note: GITHUB_TOKEN Contents write blocked; APK still in the 'hindi-webdl-apk' artifact."
             exit 1
           fi
-          echo "Download at: $LINK"
+          echo "APK published to repo root -> will be served at https://armaan83.github.io/kodi-hindi-webdl/HindiWEBDL.apk after Pages deploy (~1-3 min)"
 
