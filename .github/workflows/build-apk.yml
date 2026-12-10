@@ -51,22 +51,38 @@ jobs:
         working-directory: apk
         run: |
           gradle clean assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
-          echo "BUILD EXIT: ${PIPESTATUS[0]}"
-          find . -name "*.apk" 2>/dev/null
           APK=$(find . -name "app-debug.apk" 2>/dev/null | head -1)
-          cp "$APK" /tmp/HindiWEBDL.apk 2>/dev/null || true
+          echo "APK found: [$APK]"
+          if [ -n "$APK" ]; then
+            cp "$APK" /tmp/HindiWEBDL.apk
+            echo "Copied APK OK: $(ls -la /tmp/HindiWEBDL.apk)"
+          else
+            echo "NO APK PRODUCED — dumping error tail and failing"
+            tail -60 /tmp/build.log
+            exit 1
+          fi
 
-      - name: Push build diagnostics to repo (readable raw)
+      - name: Publish build log to repo via Contents API
         if: always()
         run: |
-          tail -120 /tmp/build.log > .build-diag.txt
-          git config user.name "ci-diag"
-          git config user.email "ci@users.noreply.github.com"
-          git add .build-diag.txt
-          git commit -m "diag: build log tail" --allow-empty
-          # Push using GITHUB_TOKEN (auto has write to this repo) directly in the URL
-          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/armaan83/kodi-hindi-webdl.git"
-          git push origin main 2>&1 | tail -5
+          LOG=$(tail -200 /tmp/build.log 2>/dev/null || echo "(no build log)")
+          B64=$(printf '%s' "$LOG" | base64 -w0)
+          EXIST_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/armaan83/kodi-hindi-webdl/contents/.build-diag.txt")
+          if [ "$EXIST_CODE" = "200" ]; then
+            SHAFILE=$(curl -s -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/armaan83/kodi-hindi-webdl/contents/.build-diag.txt" \
+              | python3 -c "import json,sys;print(json.load(sys.stdin).get('sha',''))")
+            PAYLOAD=$(printf '{"content":"%s","message":"diag build log","branch":"main","sha":"%s"}' "$B64" "$SHAFILE")
+          else
+            PAYLOAD=$(printf '{"content":"%s","message":"diag build log","branch":"main"}' "$B64")
+          fi
+          curl -s -X PUT -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "https://api.github.com/repos/armaan83/kodi-hindi-webdl/contents/.build-diag.txt" | head -c 300
+          echo ""
 
       - name: Upload build log (diagnostics)
         if: always()
