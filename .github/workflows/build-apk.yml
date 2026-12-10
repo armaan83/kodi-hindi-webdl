@@ -128,27 +128,50 @@ jobs:
 
       - name: Publish built APK to a public file host (direct download link)
         run: |
-          set -e
           # Upload the built APK to a public transfer service — no auth needed,
           # gives a direct https link you can open from your TV's file manager / browser.
+          # No `set -e` — we try hosts in order and stop at the first that returns a link.
           APK=/tmp/HindiWEBDL.apk
           echo "Uploading $(ls -la $APK) ..."
-          # 0x0.st: reliable, no auth, keeps the file ~30 days
           LINK=""
-          OUT=$(curl -s -F "file=@$APK" https://0x0.st/HindiWEBDL.apk)
-          echo "0x0.st returned: $OUT"
-          case "$OUT" in
-            http*) LINK="$OUT";;
-          esac
+
+          echo "--- try catbox.moe ---"
+          L=$(curl -s -F "reqtype=fileupload" -F "fileToUpload=@$APK" https://catbox.moe/user/api.php)
+          echo "catbox: $L"
+          case "$L" in https://catbox.moe/*) LINK="$L";; esac
+
           if [ -z "$LINK" ]; then
-            OUT=$(curl -s -T "$APK" https://transfer.sh/HindiWEBDL.apk)
-            case "$OUT" in http*) LINK="$OUT";; esac
+            echo "--- try litterbox (catbox temp, 1h) ---"
+            L=$(curl -s -F "reqtype=fileupload" -F "time=1h" -F "fileToUpload=@$APK" https://litterbox.catbox.moe/user_api.php)
+            echo "litterbox: $L"
+            case "$L" in https://litterbox.catbox.moe/*) LINK="$L";; esac
           fi
+
           if [ -z "$LINK" ]; then
-            OUT=$(curl -s -F "file=@$APK" https://tmpfiles.org/api/v1/upload | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['data']['url'].replace('/api/v1/','/'))")
-            LINK="$OUT"
+            echo "--- try transfer.sh ---"
+            L=$(curl -s -T "$APK" https://transfer.sh/HindiWEBDL.apk)
+            echo "transfer.sh: $L"
+            case "$L" in http*) LINK="$L";; esac
           fi
+
+          if [ -z "$LINK" ]; then
+            echo "--- try 0x0.st ---"
+            L=$(curl -s -F "file=@$APK" https://0x0.st/HindiWEBDL.apk)
+            echo "0x0.st: $L"
+            case "$L" in http*) LINK="$L";; esac
+          fi
+
+          if [ -z "$LINK" ]; then
+            echo "--- try tmpfiles.org ---"
+            L=$(curl -s -F "file=@$APK" https://tmpfiles.org/api/v1/upload 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['data']['url'].replace('/api/v1/','/'))" 2>/dev/null)
+            echo "tmpfiles: $L"
+            case "$L" in http*) LINK="$L";; esac
+          fi
+
           echo "PUBLIC_APK_LINK=$LINK"
-          if [ -z "$LINK" ]; then echo "All public hosts failed"; exit 1; fi
+          if [ -z "$LINK" ]; then
+            echo "All public hosts failed — but the APK still uploaded as the 'hindi-webdl-apk' artifact."
+            exit 1
+          fi
           echo "Download at: $LINK"
 
