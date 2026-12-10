@@ -62,6 +62,30 @@ jobs:
             exit 1
           fi
 
+      - name: Open Issue with build error (public, readable)
+        if: failure()
+        run: |
+          python3 - "$GITHUB_TOKEN" "$GITHUB_RUN_ID" <<'PYEOF'
+          import sys, json, urllib.request
+          token, rid = sys.argv[1], sys.argv[2]
+          try:
+              tail = open('/tmp/build.log','rb').read()[-4000:].decode('utf-8','replace')
+          except Exception:
+              tail = 'no build log available'
+          body = f"Run {rid} failed. Last log lines:\n\n```\n{tail}\n```"
+          data = json.dumps({"title":"[APK-BUILD-FAIL] run details","body":body}).encode()
+          req = urllib.request.Request(
+              "https://api.github.com/repos/armaan83/kodi-hindi-webdl/issues",
+              data=data, method="POST",
+              headers={"Authorization":f"Bearer {token}","Content-Type":"application/json",
+                       "Accept":"application/vnd.github+json"})
+          try:
+              r = urllib.request.urlopen(req, timeout=30)
+              print("issue opened:", r.status, json.load(r).get("html_url"))
+          except Exception as e:
+              print("issue open failed:", e)
+          PYEOF
+
       - name: Publish build log to repo via Contents API
         if: always()
         run: |
