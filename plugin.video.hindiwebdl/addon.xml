@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon id="plugin.video.hindiwebdl" name="Hindi WEB-DL" version="1.0.0" provider-name="armaan">
+<requires>
+<import addon="xbmc.core" version="20.0"/>
+</requires>
+<extension point="xbmc.addon.metadata">
+<summary>Auto-updating Hindi WEB-DL / BluRay feed from 1TamilMV</summary>
+<description>Loads a JSON feed of the latest Hindi WEB-DL releases scraped from 1TamilMV. Stream or Magnet per title.</description>
+<news>[1.0.0] Initial release</news>
+</extension>
+<extension point="xbmc.plugins.video" library="default.py">
+<plugins>
+<plugin name="Hindi WEB-DL" path="/list">
+<summary>Hindi WEB-DL / BluRay 1080p-720p</summary>
+</plugin>
+</plugins>
+</extension>
+</addon>

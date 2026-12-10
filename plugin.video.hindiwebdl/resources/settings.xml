@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<settings>
+  <category name="Feed">
+    <setting id="feed_url" type="text" label="Feed JSON URL"
+             help="GitHub Pages .json with the latest Hindi WEB-DL feed. Leave blank to use the bundled feed.json." default=""/>
+  </category>
+  <category name="Stream mirrors">
+    <setting id="stream_base" type="text" label="Live stream base domain"
+             help="Rotating domain used for live host links (e.g. downloadhub.spot). Updated when the site changes domains."
+             default="downloadhub.spot"/>
+  </category>
+</settings>
