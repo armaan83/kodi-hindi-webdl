@@ -125,3 +125,29 @@ jobs:
         with:
           name: hindi-webdl-apk
           path: /tmp/HindiWEBDL.apk
+
+      - name: Publish APK as a GitHub Release (downloadable with repo scope)
+        run: |
+          # Releases + release assets are downloadable with just 'repo' scope
+          # (unlike Actions artifacts, which need actions:read).
+          # Use the GITHUB_TOKEN (auto-granted) which has 'repo' scope on this repo.
+          set -e
+          TAG="apk-v$(date -u +%Y%m%d%H%M%S)"
+          cp /tmp/HindiWEBDL.apk /tmp/HindiWEBDL-release.apk
+          # Create the release, capture its numeric id
+          REL_JSON=$(curl -s -X POST \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{\"tag_name\":\"${TAG}\",\"name\":\"Hindi WEB-DL APK\",\"body\":\"WebView app for the live Hindi WEB-DL feed. Install on your TV (allow Unknown sources).\",\"draft\":false,\"prerelease\":false}" \
+            "https://api.github.com/repos/armaan83/kodi-hindi-webdl/releases")
+          REL_ID=$(echo "$REL_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin).get('id',''))")
+          echo "Release id: $REL_ID"
+          # Attach the APK asset (upload endpoint: /releases/{id}/upload?name=)
+          curl -s -X POST \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @/tmp/HindiWEBDL-release.apk \
+            "https://api.github.com/repos/armaan83/kodi-hindi-webdl/releases/${REL_ID}/upload?name=HindiWEBDL.apk" | head -c 400
+          echo ""
+          echo "INSTALL URL: https://github.com/armaan83/kodi-hindi-webdl/releases/latest/download/HindiWEBDL.apk"
+
