@@ -126,25 +126,29 @@ jobs:
           name: hindi-webdl-apk
           path: /tmp/HindiWEBDL.apk
 
-      - name: Commit built APK into the repo (so a repo-scope token can fetch it)
+      - name: Publish built APK to a public file host (direct download link)
         run: |
           set -e
-          cd /home/runner/work/kodi-hindi-webdl/kodi-hindi-webdl
-          mkdir -p releases
-          cp /tmp/HindiWEBDL.apk releases/HindiWEBDL.apk
-          echo "APK in repo: $(ls -la releases/HindiWEBDL.apk)"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add releases/HindiWEBDL.apk
-          # Commit + push using the token; verify the push actually landed
-          if git commit -m "Release APK $(date -u +%Y%m%d%H%M%S)" && git push origin HEAD:main --force; then
-            echo "PUSHED_OK"
-          else
-            echo "PUSH_FAILED"; exit 1
+          # Upload the built APK to a public transfer service — no auth needed,
+          # gives a direct https link you can open from your TV's file manager / browser.
+          APK=/tmp/HindiWEBDL.apk
+          echo "Uploading $(ls -la $APK) ..."
+          # 0x0.st: reliable, no auth, keeps the file ~30 days
+          LINK=""
+          OUT=$(curl -s -F "file=@$APK" https://0x0.st/HindiWEBDL.apk)
+          echo "0x0.st returned: $OUT"
+          case "$OUT" in
+            http*) LINK="$OUT";;
+          esac
+          if [ -z "$LINK" ]; then
+            OUT=$(curl -s -T "$APK" https://transfer.sh/HindiWEBDL.apk)
+            case "$OUT" in http*) LINK="$OUT";; esac
           fi
-          # Self-verify by reading the file back via Contents API
-          CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://api.github.com/repos/armaan83/kodi-hindi-webdl/contents/releases/HindiWEBDL.apk")
-          echo "Contents API readback: HTTP $CODE"
-          if [ "$CODE" != "200" ]; then echo "APK NOT VISIBLE IN REPO — failing loudly"; exit 1; fi
+          if [ -z "$LINK" ]; then
+            OUT=$(curl -s -F "file=@$APK" https://tmpfiles.org/api/v1/upload | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['data']['url'].replace('/api/v1/','/'))")
+            LINK="$OUT"
+          fi
+          echo "PUBLIC_APK_LINK=$LINK"
+          if [ -z "$LINK" ]; then echo "All public hosts failed"; exit 1; fi
+          echo "Download at: $LINK"
 
