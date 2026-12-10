@@ -50,9 +50,16 @@ jobs:
       - name: Build APK
         working-directory: apk
         run: |
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
+          gradle clean assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
           echo "BUILD EXIT: ${PIPESTATUS[0]}"
-          ls -la app/build/outputs/apk/debug/ 2>/dev/null || echo "(no apk produced)"
+          echo "=== build outputs ==="
+          find . -name "*.apk" 2>/dev/null
+          ls -la app/build/outputs/apk/debug/ 2>/dev/null
+          # Copy the apk to /tmp NOW, while we're in the apk/ working dir and know the path
+          APK=$(find . -name "app-debug.apk" 2>/dev/null | head -1)
+          echo "APK found: $APK"
+          cp "$APK" /tmp/HindiWEBDL.apk
+          ls -la /tmp/HindiWEBDL.apk
 
       - name: Upload build log (diagnostics)
         if: always()
@@ -61,13 +68,8 @@ jobs:
           name: build-log
           path: /tmp/build.log
 
-      - name: Rename + upload artifact
+      - name: Verify APK
         run: |
-          # Find the built apk wherever gradle put it
-          APK=$(find . -name "app-debug.apk" 2>/dev/null | head -1)
-          echo "Found apk: $APK"
-          if [ -z "$APK" ]; then echo "ERROR: no apk found"; ls -la apk/app/build/outputs/apk/ 2>/dev/null; exit 1; fi
-          cp "$APK" /tmp/HindiWEBDL.apk
           ls -la /tmp/HindiWEBDL.apk
           file /tmp/HindiWEBDL.apk
 
