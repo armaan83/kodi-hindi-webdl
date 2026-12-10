@@ -426,9 +426,14 @@ def esc(s):
     return html_mod.escape(str(s))
 
 
+def _tokens_for_sim(m):
+    """Title tokens (lowercased, stopwords stripped) used for similar matching."""
+    stop = {"the","a","an","ka","ki","ke","and","&","of","in","on"}
+    return {t for t in re.split(r"\W+", m["title"].lower()) if t and t not in stop}
+
 def write_github_page(movies, out):
     cards = []
-    for m in movies:
+    for i, m in enumerate(movies):
         poster = m.get("poster") or placeholder(m["title"])
         onerror = 'this.onerror=null;this.src=' + json.dumps(placeholder(m["title"]))
         mags = "".join(
@@ -439,15 +444,46 @@ def write_github_page(movies, out):
         tags = "".join(f"<span>{esc(x)}</span>" for x in [m["res"], m["quality"], lang_tag, f"{len(m['magnets'])} magnets"])
         if m.get("watchlist"):
             tags += f'<span class="dh">via {esc(m["watchlist"])}</span>'
-        cards.append(f"""<div class="card">
+        # data attrs for JS filtering + similar
+        toks = _tokens_for_sim(m)
+        data = (f'data-id="{i}" data-title="{esc(m["title"].lower())}" '
+                f'data-year="{m.get("year","")}" data-res="{esc(m["res"])}" '
+                f'data-lang="{esc(lang_tag.lower())}" '
+                f'data-tokens="{esc(",".join(sorted(toks)))}"')
+        cards.append(f"""<div class="card" {data}>
   <img src="{poster}" alt="{esc(m['title'])}" loading="lazy" onerror="{onerror}">
   <div class="info">
     <h3>{esc(m['title'])} <span class="yr">{m['year'] or ''}</span></h3>
     <div class="tags">{tags}</div>
     <div class="mag">{mags}</div>
     <a class="topic" href="{m['topic_url']}" target="_blank">View release</a>
+    <button class="sim" data-i="{i}" onclick="showSimilar(this)">\u2728 Similar</button>
+    <div class="simpanel" id="sim-{i}"></div>
   </div>
 </div>""")
+
+    # Pre-compute similar sets (shared title tokens OR same primary language),
+    # exclude self, rank by token-overlap count desc.
+    by_token = {}
+    for i, m in enumerate(movies):
+        for t in _tokens_for_sim(m):
+            by_token.setdefault(t, set()).add(i)
+    lang_map = {}
+    for i, m in enumerate(movies):
+        for L in (m.get("langs") or ["any"])[:1]:
+            lang_map.setdefault(L, set()).add(i)
+    similar = []
+    for i, m in enumerate(movies):
+        toks = _tokens_for_sim(m)
+        score = {}
+        for t in toks:
+            for j in by_token.get(t, ()):
+                if j != i: score[j] = score.get(j, 0) + 1
+        for j in lang_map.get((m.get("langs") or ["any"])[0], ()):
+            if j != i: score[j] = score.get(j, 0) + 1
+        top = sorted(score, key=lambda j: -score[j])[:5]
+        similar.append([{"i": j, "title": movies[j]["title"], "year": movies[j].get("year","")} for j in top])
+    similar_json = json.dumps(similar)
 
     n = len(movies)
     today = time.strftime("%Y-%m-%d")
@@ -456,36 +492,112 @@ def write_github_page(movies, out):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Latest WEB-DL &middot; Hindi / Tamil / Telugu</title>
 <style>
-:root{{--navy:#0b1a2f;--gold:#d4a74a;--bg:#0a1424;--card:#12213a;--card2:#16263f;--text:#e8eefc;--muted:#8aa0c4}}
-*{{box-sizing:border-box}}
-body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}}
-header{{padding:32px 20px 12px;max-width:1240px;margin:0 auto}}
-header h1{{margin:0;font-size:28px;font-weight:700;color:var(--gold);letter-spacing:-.3px}}
-header p{{color:var(--muted);margin:8px 0 0;font-size:14px}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;max-width:1240px;margin:0 auto;padding:18px 20px 60px}}
-.card{{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid #1c3050;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:transform .18s ease,box-shadow .18s ease}}
-.card:hover{{transform:translateY(-4px);box-shadow:0 12px 30px rgba(0,0,0,.5);border-color:var(--gold)}}
-.card img{{width:100%;aspect-ratio:2/3;object-fit:cover;background:#1a2b48;display:block}}
-.info{{padding:14px 14px 16px;flex:1;display:flex;flex-direction:column}}
-h3{{font-size:15px;font-weight:600;margin:0 0 6px;line-height:1.3}}
-.yr{{color:var(--muted);font-size:13px;font-weight:400;margin-left:4px}}
-.tags{{margin-top:auto}}
-.tags span{{display:inline-block;background:#1c3050;color:#bcd0f0;font-size:11px;padding:3px 9px;border-radius:20px;margin:0 4px 4px 0}}
-.mag{{margin-top:10px}}
-a.magnet{{display:inline-block;background:var(--gold);color:#0b1a2f;font-size:12px;font-weight:600;text-decoration:none;padding:6px 11px;border-radius:8px;margin:3px 5px 0 0;transition:filter .15s}}
-a.magnet:hover{{filter:brightness(1.08)}}
-a.topic{{color:var(--muted);font-size:11px;text-decoration:underline;margin-top:9px;display:inline-block;width:fit-content}}
-footer{{text-align:center;color:var(--muted);padding:0 20px 44px;font-size:13px;max-width:1240px;margin:0 auto}}
+:root{{{{--navy:#0b1a2f;--gold:#d4a74a;--bg:#0a1424;--card:#12213a;--card2:#16263f;--text:#e8eefc;--muted:#8aa0c4}}}}
+*{{{{box-sizing:border-box}}}}
+body{{{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}}}}
+header{{{{padding:32px 20px 6px;max-width:1240px;margin:0 auto}}}}
+header h1{{{{margin:0;font-size:28px;font-weight:700;color:var(--gold);letter-spacing:-.3px}}}}
+header p{{{{color:var(--muted);margin:8px 0 0;font-size:14px}}}}
+.searchwrap{{{{max-width:1240px;margin:14px auto 4px;padding:0 20px;display:flex;gap:8px;flex-wrap:wrap}}}}
+#q{{{{flex:1;min-width:200px;background:#0f1f38;border:1px solid #1c3050;color:var(--text);font-size:15px;padding:11px 14px;border-radius:12px;outline:none}}}}
+#q:focus{{{{border-color:var(--gold)}}}}
+.sel{{{{background:#0f1f38;border:1px solid #1c3050;color:var(--text);font-size:13px;padding:10px 12px;border-radius:12px;outline:none}}}}
+#count{{{{color:var(--muted);font-size:13px;padding:0 20px;max-width:1240px;margin:6px auto;display:block}}}}
+.grid{{{{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;max-width:1240px;margin:0 auto;padding:14px 20px 60px}}}}
+.card{{{{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid #1c3050;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:transform .18s ease,box-shadow .18s ease}}}}
+.card.hide{{{{display:none}}}}
+.card:hover{{{{transform:translateY(-4px);box-shadow:0 12px 30px rgba(0,0,0,.5);border-color:var(--gold)}}}}
+.card img{{{{width:100%;aspect-ratio:2/3;object-fit:cover;background:#1a2b48;display:block}}}}
+.info{{{{padding:14px 14px 16px;flex:1;display:flex;flex-direction:column}}}}
+h3{{{{font-size:15px;font-weight:600;margin:0 0 6px;line-height:1.3}}}}
+.yr{{{{color:var(--muted);font-size:13px;font-weight:400;margin-left:4px}}}}
+.tags{{{{margin-top:auto}}}}
+.tags span{{{{display:inline-block;background:#1c3050;color:#bcd0f0;font-size:11px;padding:3px 9px;border-radius:20px;margin:0 4px 4px 0}}}}
+.mag{{{{margin-top:10px}}}}
+a.magnet{{{{display:inline-block;background:var(--gold);color:#0b1a2f;font-size:12px;font-weight:600;text-decoration:none;padding:6px 11px;border-radius:8px;margin:3px 5px 0 0;transition:filter .15s}}}}
+a.magnet:hover{{{{filter:brightness(1.08)}}}}
+a.topic{{{{color:var(--muted);font-size:11px;text-decoration:underline;margin-top:9px;display:inline-block;width:fit-content}}}}
+.sim{{{{margin-top:9px;background:transparent;border:1px solid #1c3050;color:var(--muted);font-size:11px;padding:5px 10px;border-radius:8px;cursor:pointer;width:fit-content;transition:all .15s}}}}
+.sim:hover{{{{color:var(--gold);border-color:var(--gold)}}}}
+.simpanel{{{{margin-top:8px;display:none}}}}
+.simpanel.show{{{{display:block}}}}
+.simpanel a{{{{display:block;color:#bcd0f0;font-size:12px;padding:4px 0;border-bottom:1px solid #1c3050;text-decoration:none}}}}
+.simpanel a:last-child{{{{border-bottom:none}}}}
+.simpanel a:hover{{{{color:var(--gold)}}}}
+.simpanel .lbl{{{{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;display:block}}}}
+footer{{{{text-align:center;color:var(--muted);padding:0 20px 44px;font-size:13px;max-width:1240px;margin:0 auto}}}}
 </style></head>
 <body>
 <header>
   <h1>Latest WEB-DL / BluRay &middot; Hindi / Tamil / Telugu</h1>
   <p>Auto-updated feed &middot; {n} titles &middot; {today} &middot; Click a Magnet to open in Kodi (Elementum/Torrest) or a torrent client</p>
 </header>
-<div class="grid">
+<div class="searchwrap">
+  <input id="q" type="search" placeholder="Search by title, year, language, quality… (e.g. 'Ghamasaan', 'hindi 1080p', '2026')" oninput="filter()">
+  <select id="flang" class="sel" onchange="filter()"><option value="">All languages</option></select>
+  <select id="fres" class="sel" onchange="filter()"><option value="">All quality</option></select>
+</div>
+<span id="count" style="display:none"></span>
+<div class="grid" id="grid">
 {chr(10).join(cards)}
 </div>
-<footer>Generated from 1TamilVB &middot; multi-language releases &middot; tap a Magnet to seed in a torrent client / Kodi.</footer>
+<script>
+const SIM = {similar_json};
+const CARDS = [...document.querySelectorAll('.card')];
+(function(){{
+  var lsel = document.getElementById('flang'), rsel = document.getElementById('fres');
+  var L = new Set(), R = new Set();
+  CARDS.forEach(function(c){{
+    c.dataset.lang.split(',').forEach(function(x){{ if(x.trim()) L.add(x); }});
+    if(c.dataset.res) R.add(c.dataset.res);
+  }});
+  L.forEach(function(v){{ lsel.insertAdjacentHTML('beforeend','<option value="'+v+'">'+v+'</option>'); }});
+  R.forEach(function(v){{ rsel.insertAdjacentHTML('beforeend','<option value="'+v+'">'+v+'</option>'); }});
+}})();
+function filter(){{
+  var q = document.getElementById('q').value.toLowerCase().trim();
+  var L = document.getElementById('flang').value;
+  var R = document.getElementById('fres').value;
+  var cnt = document.getElementById('count');
+  var shown = 0;
+  CARDS.forEach(function(c){{
+    var hay = (c.dataset.title+' '+(c.dataset.year||'')+' '+c.dataset.lang+' '+(c.dataset.res||'')+' '+c.dataset.tokens).toLowerCase();
+    var matchQ = !q || hay.indexOf(q) !== -1;
+    var matchL = !L || c.dataset.lang.indexOf(L) !== -1;
+    var matchR = !R || (c.dataset.res||'') === R;
+    var ok = matchQ && matchL && matchR;
+    c.style.display = ok ? '' : 'none';
+    if(ok) shown++;
+  }});
+  cnt.style.display = (shown !== CARDS.length) ? 'block' : 'none';
+  cnt.textContent = shown + ' of ' + CARDS.length + ' shown';
+}}
+function showSimilar(btn){{
+  var i = +btn.dataset.i;
+  var panel = document.getElementById('sim-'+i);
+  var list = SIM[i] || [];
+  if(!panel.classList.contains('show')){{
+    panel.innerHTML = '<span class="lbl">Similar titles</span>' +
+      (list.length ? list.map(function(s){{
+        return '<a href="#c'+s.i+'" onclick="return jump('+s.i+')">'+s.title+' <em>'+(s.year||'')+'</em></a>';
+      }}).join('') : '<a class="nonesim" style="color:var(--muted)">No close matches in current feed</a>');
+    panel.classList.add('show');
+    btn.textContent = '\u2728 Hide similar';
+  }} else {{
+    panel.classList.remove('show');
+    btn.textContent = '\u2728 Similar';
+  }}
+}}
+function jump(i){{
+  var c = CARDS[i]; if(!c) return false;
+  c.id = 'c'+i;
+  c.scrollIntoView({{behavior:'smooth',block:'center'}});
+  c.style.outline = '2px solid var(--gold)';
+  setTimeout(function(){{ c.style.outline=''; }},1200);
+  return false;
+}}
+</script>
+<footer>Generated from 1TamilVB &middot; multi-language releases &middot; tap a Magnet to seed in a torrent client / Kodi. Use the search bar to filter; tap &#10024; Similar on any card for close matches.</footer>
 </body></html>"""
     with open(out, "w") as f:
         f.write(html)
