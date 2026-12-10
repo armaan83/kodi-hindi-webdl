@@ -56,13 +56,7 @@ MAGNET_RE = re.compile(r"(magnet:\?xt=urn:btih:[A-Fa-f0-9]{40})")
 
 
 def clean_title(tid):
-    """Turn a topic slug into a clean, readable title.
-
-    Strips URL-encoding, the leading topic id, release-code garbage
-    (WEB-DL, 4K/1080p/720p, Avc/Hevc, Dd5.1, Kbps, GB/MB, X264, ESub,
-    ESub, etc.), and keeps: the movie/series name, year, and season/ep
-    markers.
-    """
+    """Turn a topic slug into a clean, readable title."""
     s = tid
     s = re.sub(r"^(\d+)-", "", s)                  # drop leading topic id
     s = re.sub(r"%C2%A0", " ", s)                    # non-breaking-space entity
@@ -142,6 +136,159 @@ def scrape(base, limit):
     return movies
 
 
+# ---------------------------------------------------------------------------
+# DownloadHub bridge: it lists WHAT'S NEW (Hindi movies + series) but its own
+# download buttons are fake ad-redirects (no real magnet on the page). Its
+# titles are almost all cross-posted on 1TamilVB, where the real magnets live.
+# So: use DownloadHub as the daily "what's new" watchlist, match each title to
+# 1TamilVB, and pull the real magnet from there. This adds genuine torrent
+# links to the app for new DownloadHub releases.
+# ---------------------------------------------------------------------------
+DHUB_BASES = ["https://www.downloadhbs.buzz", "https://downloadhubs.pro"]
+DHUB_CATS = [
+    "bollywood-movies", "hindi-tv-shows", "hindi-dubbed", "dual-audio",
+    "web-series", "hollywood-movies",
+]
+
+
+def _dhub_live_base():
+    for b in DHUB_BASES:
+        try:
+            r = requests.get(b + "/", headers=UA, timeout=12, allow_redirects=True)
+            if r.status_code == 200 and len(r.text) > 5000:
+                return r.url.rsplit("/", 1)[0]
+        except Exception:
+            continue
+    return None
+
+
+def _slug_tokens(slug):
+    """Key tokens for matching: the movie/series words + year, lowercased."""
+    s = html_mod.unescape(slug).lower()
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    toks = [t for t in s.split() if len(t) >= 2]
+    toks = [t for t in toks if t not in
+            ("hindi","movie","movies","series","season","complete","s01","s02",
+             "dual","audio","org","dd51","4k","1080p","720p","480p","hdrip",
+             "esubs","x264","hevc","web","dl","dl-","bluray")]
+    year = ""
+    for t in toks:
+        if re.fullmatch(r"(19|20)\d{2}", t):
+            year = t
+            toks.remove(t)
+            break
+    return toks, year
+
+
+def downloadhub_watchlist(limit=40):
+    """Return fresh DownloadHub titles (slugs) for the watched categories."""
+    base = _dhub_live_base()
+    if not base:
+        print("  [dh] no live DownloadHub base", file=sys.stderr)
+        return []
+    seen, titles = set(), []
+    for cat in DHUB_CATS:
+        try:
+            page = requests.get(f"{base}/category/{cat}/", headers=UA, timeout=20).text
+        except Exception:
+            continue
+        for slug in re.findall(r'href="' + re.escape(base) + r'/([a-z0-9\-]+)"', page):
+            if slug in ("category", "form", "page") or "/" in slug:
+                continue
+            if slug in seen:
+                continue
+            seen.add(slug)
+            toks, year = _slug_tokens(slug)
+            if not toks:
+                continue
+            titles.append({
+                "slug": slug,
+                "tokens": toks,
+                "year": year,
+                "title": " ".join(toks).title() if toks else slug,
+                "dh_url": f"{base}/{slug}",
+                "category": cat,
+            })
+    print(f"  [dh] base={base} | {len(titles)} fresh titles", file=sys.stderr)
+    return titles[: limit * 2]
+
+
+def match_magnets(dh_titles, tb_base, need=15):
+    """For each DownloadHub title, find a real magnet on 1TamilVB.
+
+    1TamilVB's homepage topic links already carry the release name; we match a
+    DownloadHub title to a 1TamilVB topic by shared name tokens, then pull the
+    magnet from that topic page. Only titles that actually have a magnet count.
+    """
+    home = requests.get(tb_base + "/", headers=UA, timeout=30).text
+    topic_links = list(set(re.findall(r'href="([^"]*?/forums/topic/\d+[^"]*?)"', home)))
+
+    def topic_tokens(link):
+        slug = link.split("/forums/topic/")[-1]
+        toks, year = _slug_tokens(slug)
+        return toks, year, link
+
+    indexed = []
+    for link in topic_links:
+        toks, year, _ = topic_tokens(link)
+        if toks:
+            indexed.append((set(toks), year, toks, link))
+
+    out, done = [], set()
+    for dh in dh_titles:
+        if len(out) >= need:
+            break
+        if dh["slug"] in done:
+            continue
+        dhset = set(t for t in dh["tokens"] if len(t) >= 3)
+        if not dhset:
+            continue
+        best, best_score = None, 0
+        for tset, ty, ttoks, link in indexed:
+            # require the year to match (or missing on one side) and >=2 shared
+            # significant tokens.
+            inter = dhset & tset
+            if len(inter) < 2:
+                continue
+            # weight by overlap ratio of the shorter title
+            ratio = len(inter) / min(len(dhset), len(tset))
+            yr_ok = (not dh["year"]) or (not ty) or (dh["year"] == ty)
+            score = ratio * (2.0 if yr_ok else 0.5)
+            if score > best_score:
+                best, best_score = link, score
+        if not best or best_score < 1.0:
+            continue
+        try:
+            page = requests.get(best, headers=UA, timeout=25)
+        except Exception:
+            continue
+        mags = MAGNET_RE.findall(page.text)
+        if not mags:
+            continue
+        toks, year, _ = topic_tokens(best)
+        clean = clean_title(best.split("/forums/topic/")[-1])
+        res = "2160p" if re.search(r"2160p|4k", best, re.I) else ("1080p" if re.search(r"1080p", best, re.I) else "720p")
+        quality = "Web-DL" if re.search(r"web-dl|webdl|webrip", best, re.I) else "BluRay"
+        langs = [l.lower() for l in re.findall(r"\b(hindi|tamil|telugu|kannada|malayalam)\b", best, re.I)]
+        out.append({
+            "title": dh["title"] or clean,
+            "year": dh["year"] or year,
+            "source": "1TamilVB(via DownloadHub)",
+            "quality": quality,
+            "res": res,
+            "langs": langs,
+            "magnets": sorted(set(mags)),
+            "topic_url": best,
+            "poster": poster_from_page(page.text),
+            "watchlist": "DownloadHub",
+            "updated": time.strftime("%Y-%m-%d"),
+        })
+        done.add(dh["slug"])
+        time.sleep(0.2)
+    print(f"  [dh] matched {len(out)} DownloadHub titles to real magnets", file=sys.stderr)
+    return out
+
+
 def placeholder(title):
     """Dark-navy/gold placeholder poster so every card always has an image."""
     letters = [ch for ch in title.upper() if ch.isalpha()]
@@ -176,6 +323,8 @@ def write_github_page(movies, out):
         ) or "<span style='color:var(--muted);font-size:12px'>no magnets</span>"
         lang_tag = "+".join(m.get("langs", [])[:3])
         tags = "".join(f"<span>{esc(x)}</span>" for x in [m["res"], m["quality"], lang_tag, f"{len(m['magnets'])} magnets"])
+        if m.get("watchlist"):
+            tags += f'<span class="dh">via {esc(m["watchlist"])}</span>'
         cards.append(f"""<div class="card">
   <img src="{poster}" alt="{esc(m['title'])}" loading="lazy" onerror="{onerror}">
   <div class="info">
@@ -233,6 +382,8 @@ def main():
     ap.add_argument("--json", default="feed.json")
     ap.add_argument("--html", default="index.html")
     ap.add_argument("--limit", type=int, default=60)
+    ap.add_argument("--dh-limit", type=int, default=15,
+                    help="how many DownloadHub watchlist titles to pull real magnets for (0 = off)")
     args = ap.parse_args()
 
     base = resolve_site("1tamilmv")
@@ -241,6 +392,18 @@ def main():
     print(f"Live 1TamilVB mirror: {base}", file=sys.stderr)
 
     movies = scrape(base, args.limit)
+
+    # Daily DownloadHub watchlist -> real magnets (the auto-add the user asked for)
+    if args.dh_limit:
+        dh_titles = downloadhub_watchlist(args.dh_limit * 2)
+        dh_matched = match_magnets(dh_titles, base, need=args.dh_limit)
+        # dedupe against the main feed (same title+year) and append
+        existing = {(m["title"].lower(), m["year"]) for m in movies}
+        for d in dh_matched:
+            key = (d["title"].lower(), d["year"])
+            if key not in existing:
+                existing.add(key)
+                movies.append(d)
     movies.sort(key=lambda m: (m["title"], m["year"]))
     for m in movies:
         if not m["poster"]:
