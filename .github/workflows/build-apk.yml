@@ -63,11 +63,13 @@ jobs:
 
       - name: Rename + upload artifact
         run: |
-          cp apk/app/build/outputs/apk/debug/app-debug.apk HindiWEBDL.apk 2>/dev/null || cp HindiWEBDL.apk /dev/null
-          # The build ran inside apk/ dir; the apk is at apk/app/build/... from repo root
-          ls -la apk/app/build/outputs/apk/debug/
-          cp apk/app/build/outputs/apk/debug/app-debug.apk /tmp/HindiWEBDL.apk
+          # Find the built apk wherever gradle put it
+          APK=$(find . -name "app-debug.apk" 2>/dev/null | head -1)
+          echo "Found apk: $APK"
+          if [ -z "$APK" ]; then echo "ERROR: no apk found"; ls -la apk/app/build/outputs/apk/ 2>/dev/null; exit 1; fi
+          cp "$APK" /tmp/HindiWEBDL.apk
           ls -la /tmp/HindiWEBDL.apk
+          file /tmp/HindiWEBDL.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
