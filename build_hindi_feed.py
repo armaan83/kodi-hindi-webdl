@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Build a Hindi WEB-DL 1080p/720p+ magnet feed for Kodi + GitHub Pages.
+"""Build a multi-language (Hindi/Tamil/Telugu) WEB-DL magnet feed for Kodi + GitHub Pages.
 
-Source: 1TamilMV (live mirror auto-resolved via live_domains.resolve_site).
-Filters:
-  - Only WEB-DL / BluRay / Remux / WebRip (high quality)
-  - EXCLUDES: HDTC, DVDrip, PreDVDRip, CAM, TS, HDTV
-  - Resolutions: 1080p / 720p (or higher)
-Output:
-  - hindi_feed.json   (list of {title, year, source, quality, res, magnets[], topic_url, poster})
-  - github_page.html  (a self-contained GitHub Pages page that renders the feed)
+NEW SOURCE (2026-12): the old forum XML feeds (index.php?/forums/forum/<id>...)
+went stale and return almost no items. This now scrapes the HOMEPAGE of the live
+1TamilVB mirror, which lists ~1000+ recent releases with their topic links. We keep
+only releases that (a) mention HINDI / TAMIL / TELUGU, (b) are WEB-DL / BluRay
+quality, and (c) actually contain a magnet link inside the topic page.
+
+Output: JSON list (feed.json) + a self-contained modern HTML page (index.html)
+for GitHub Pages. The HTML is also what the WebView APK loads at runtime.
 """
 import json, re, time, sys, argparse, os
 import requests
+import html as html_mod
 
-UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
 
-# Mirror resolver: prefer the shared live_domains module when present, else an
-# inline fallback so this file is self-contained (GitHub Actions only has it).
+# ---- Mirror resolver (reuse shared live_domains when present) ------------
 def _probe(base):
     try:
         r = requests.get(base, headers=UA, timeout=8, allow_redirects=True)
@@ -28,7 +28,7 @@ def _probe(base):
 
 def resolve_site(name):
     try:
-        sys.path.insert(0, os.path.dirname(__file__))
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from live_domains import resolve_site as _rs
         h = _rs(name)
         return h if h.startswith("http") else "https://" + h
@@ -44,183 +44,216 @@ def resolve_site(name):
                 return "https://" + host
         raise RuntimeError("no live mirror for " + name)
 
-# 1TamilMV forum IDs we care about (Hindi + Hindi-dubbed + Web series)
-FORUMS = {
-    "64": "Hindi Dubbed Movies",
-    "63": "Hindi Movies",
-    "70": "Web Series",
-}
-
-# Quality filter: what to KEEP
-KEEP = re.compile(r"\b(web-dl|webdl|webrip|blu-ray|bluray|brrip|remux)\b", re.I)
-# Resolution we want (1080p, 720p, 4k/2160p)
-RES = re.compile(r"\b(2160p|4k|1080p|720p)\b", re.I)
-# Quality filter: what to DROP
-DROP = re.compile(r"\b(hdtc|dvdrip|pre-dvd|predvd|pre-dvdrip|cam|ts|hdtv)\b", re.I)
-
+# ---- Filters -------------------------------------------------------------
+# User is fine with any of these languages (multi-language releases).
+LANG = re.compile(r"\b(hindi|tamil|telugu)\b", re.I)
+# WEB-DL / BluRay only (no HDTC, DVDrip, PreDVDRip).
+QUALITY = re.compile(r"\b(web-dl|webdl|webrip|blu-ray|bluray|brrip|remux)\b", re.I)
+# Anything we drop outright.
+DROP = re.compile(r"\b(cam|ts)\b", re.I)
+# Real magnet links inside a topic page.
 MAGNET_RE = re.compile(r"(magnet:\?xt=urn:btih:[A-Fa-f0-9]{40})")
 
-def clean_title(t):
-    """Strip release-code garbage from the forum topic title to a clean movie name."""
-    t = t.replace("&#8217;", "'").replace("&amp;", "&").replace("&quot;", '"')
-    # Remove size/audio/codec tags like "[Hindi + Eng] - 2.6GB - 1.2GB" / "ESub"
-    t = re.sub(r"\s*-\s*(ESub|HSub|WSub)", "", t, flags=re.I)
-    # Remove audio codec details: - (DD+5.1 - 640Kbps) - [Hindi + Eng]
-    t = re.sub(r"\s*-\s*\(DD\+?5\.1[^)]*\)", "", t, flags=re.I)
-    t = re.sub(r"\s*\[Hindi\+? ?Eng?\]", "", t, flags=re.I)
-    t = re.sub(r"\s*\[.*?Hindi.*?\]", "", t, flags=re.I)  # [Hindi + Eng] style
-    # Remove file sizes: 2.6GB - 1.2GB
-    t = re.sub(r"\s*-\s*[\d.]+GB\b.*?$", "", t, flags=re.I)
-    t = re.sub(r"\s*\d+\.\d+GB\s*-\s*\d+\.\d+GB.*?$", "", t, flags=re.I)
-    t = re.sub(r"\s*-\s*[\d.]+\s*(GB|MB)\b.*?$", "", t, flags=re.I)
-    # Remove leading "1080p & 720p" res tokens that got stuck on
-    t = re.sub(r"^(WEB-DL|Web-DL|BluRay|Bluray|Remux|WebRip)\s*-\s*", "", t, flags=re.I)
-    t = re.sub(r"^\s*(1080p|720p|2160p)\s*(&amp;|&|\s)?\s*", "", t, flags=re.I)
-    # Remove any trailing "WEB-DL -" / "WEB-DL" / "BluRay" residue left at end
-    t = re.sub(r"\s*-\s*(WEB-DL|Web-DL|BluRay|Bluray|WebRip|Remux)\s*$", "", t, flags=re.I)
-    t = re.sub(r"\s*(WEB-DL|Web-DL|BluRay|Bluray|WebRip|Remux)\s*$", "", t, flags=re.I)
-    t = re.sub(r"-\s*$", "", t)
-    # Compress whitespace
-    t = re.sub(r"\s+", " ", t).strip()
-    return t
 
-def scrape(base):
-    movies = []
-    seen = set()
-    for fid, flabel in FORUMS.items():
-        url = f"{base}/index.php?/forums/forum/{fid}-{flabel.lower().replace(' ','-')}.xml/"
+def clean_title(tid):
+    """Turn a topic slug into a clean, readable title.
+
+    Strips URL-encoding, the leading topic id, release-code garbage
+    (WEB-DL, 4K/1080p/720p, Avc/Hevc, Dd5.1, Kbps, GB/MB, X264, ESub,
+    ESub, etc.), and keeps: the movie/series name, year, and season/ep
+    markers.
+    """
+    s = tid
+    s = re.sub(r"^(\d+)-", "", s)                  # drop leading topic id
+    s = re.sub(r"%C2%A0", " ", s)                    # non-breaking-space entity
+    s = html_mod.unescape(s)
+    s = re.sub(r"[^A-Za-z0-9&/.,' ]", " ", s)        # punctuation -> space
+    s = s.lower()
+    # Remove the whole release-code tail after the language/codec markers.
+    # We keep only the leading portion: name + year + SxxExx.
+    # Stop at the first quality/codec token that appears.
+    stop = re.search(
+        r"\b(true web|web-dl|webdl|webrip|blu-ray|bluray|brrip|remux|"
+        r"hdtv|bdrip|hdrip|4k|1080p|720p|2160p|avc|hevc|dd5|dd\+|aac|"
+        r"kbps|gb|mb|x264|x265|esub|hsub|wsub|tamil|telugu|hindi|"
+        r"kannada|malayalam|eng|jap|kor|multi|audio|audios)\b",
+        s,
+    )
+    if stop:
+        s = s[: stop.start()]
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    # Title-case each word; preserve a leading "A" / "An" article in uppercase
+    s = s.title()
+    return s
+
+
+def scrape(base, limit):
+    """Pull multi-language WEB-DL releases from the homepage, then magnets from each topic."""
+    home = requests.get(base + "/", headers=UA, timeout=30).text
+    links = sorted(set(re.findall(r'href="([^"]*?/forums/topic/\d+[^"]*?)"', home)))
+    # Candidate: multi-language + WEB-DL quality, newest topic ids first.
+    cands = [l for l in links if LANG.search(l) and QUALITY.search(l)]
+    def _tidnum(l):
+        m = re.search(r"/topic/(\d+)", l)
+        return int(m.group(1)) if m else 0
+    cands.sort(key=_tidnum, reverse=True)
+    print(f"Homepage: {len(links)} topics; {len(cands)} lang/WEB-DL candidates.", file=sys.stderr)
+
+    movies, seen = [], set()
+    for link in cands:
+        if len(movies) >= limit:
+            break
+        tid = link.split("/index.php?/forums/topic/")[-1]
         try:
-            r = requests.get(url, headers=UA, timeout=25)
-            r.raise_for_status()
-            xml = r.text
+            page = requests.get(base + "/index.php?/forums/topic/" + tid, headers=UA, timeout=25)
         except Exception as e:
-            print(f"  ! forum {fid} failed: {e}", file=sys.stderr)
+            print(f"  topic {tid} fail {type(e).__name__}", file=sys.stderr)
             continue
-        # Parse <item> blocks
-        items = re.findall(r"<item>(.*?)</item>", xml, re.S)
-        for it in items:
-            title_raw = re.search(r"<title><!\[CDATA\[(.*?)\]\]></title>", it, re.S)
-            link = re.search(r"<link>(.*?)</link>", it, re.S)
-            desc = re.search(r"<description>(.*?)</description>", it, re.S)
-            if not (title_raw and link):
-                continue
-            raw_title = title_raw.group(1)
-            # Keep only high-quality
-            if not KEEP.search(raw_title):
-                continue
-            if DROP.search(raw_title):
-                continue
-            if not RES.search(raw_title):
-                continue
-            clean = clean_title(raw_title)
-            year_m = re.search(r"\((\d{4})\)", raw_title)
-            year = year_m.group(1) if year_m else ""
-            # Poster
-            poster = ""
-            if desc:
-                p = re.search(r'data-src="([^"]*tmdb[^"]*|https://image\.tmdb\.org/[^"]*)"', desc.group(1))
-                if not p:
-                    p = re.search(r'(https://image\.tmdb\.org/[^"\s\)]+)', desc.group(1))
-                if p:
-                    poster = p.group(1)
-            # Dedup by clean title+year
-            key = (clean.lower(), year)
-            if key in seen:
-                continue
-            seen.add(key)
-            # Fetch the topic to get magnets
-            magnets = []
-            try:
-                tr = requests.get(link.group(1).replace("&#", "&"), headers=UA, timeout=25)
-                magnets = MAGNET_RE.findall(tr.text)
-            except Exception:
-                pass
-            if not magnets:
-                continue
-            quality = "Web-DL" if re.search(r"web-dl|webdl|webrip", raw_title, re.I) else "BluRay"
-            res = "2160p" if re.search(r"2160p|4k", raw_title, re.I) else ("1080p" if re.search(r"1080p", raw_title, re.I) else "720p")
-            movies.append({
-                "title": clean,
-                "year": year,
-                "source": "1TamilMV",
-                "quality": quality,
-                "res": res,
-                "magnets": sorted(set(magnets)),
-                "topic_url": link.group(1).replace("&#", "&"),
-                "poster": poster,
-                "updated": time.strftime("%Y-%m-%d"),
-            })
+        mags = MAGNET_RE.findall(page.text)
+        if not mags:
+            continue  # no real magnet -> not useful on a TV
+        key = tid.split("/")[0]
+        if key in seen:
+            continue
+        seen.add(key)
+
+        year_m = re.search(r"\b(19|20)\d{2}\b", tid)
+        year = year_m.group(0) if year_m else ""
+        clean = clean_title(tid)
+        res = "2160p" if re.search(r"2160p|4k", tid, re.I) else ("1080p" if re.search(r"1080p", tid, re.I) else "720p")
+        quality = "Web-DL" if re.search(r"web-dl|webdl|webrip", tid, re.I) else "BluRay"
+        langs = [l.lower() for l in re.findall(r"\b(hindi|tamil|telugu|kannada|malayalam)\b", tid, re.I)]
+        # Poster from the post body (pixelbb/pinimg) — no API key needed.
+        poster = poster_from_page(page.text)
+        movies.append({
+            "title": clean,
+            "year": year,
+            "source": "1TamilVB",
+            "quality": quality,
+            "res": res,
+            "langs": langs,
+            "magnets": sorted(set(mags)),
+            "topic_url": base + "/index.php?/forums/topic/" + tid,
+            "poster": poster,
+            "updated": time.strftime("%Y-%m-%d"),
+        })
+        time.sleep(0.25)
+
     return movies
 
+
+def placeholder(title):
+    """Dark-navy/gold placeholder poster so every card always has an image."""
+    letters = [ch for ch in title.upper() if ch.isalpha()]
+    initials = "".join(letters[:2]).strip() or "?"
+    return f"https://placehold.co/400x600/0b1a2f/d4a74a/png?text={initials}&font=playfair-display"
+
+
+# Poster: the movie poster embedded in the 1TamilVB post body lives on
+# pixelbb.com (or i.pinimg.com) — the FIRST non-site image after the post's
+# own logo. This is reliable and needs no API key.
+PIXELBB = re.compile(r'(https://www\.pixelbb\.com/[^"\s\)]+\.(?:jpg|jpeg|png|webp))', re.I)
+PINIMG  = re.compile(r'(https://i\.pinimg\.com/[^"\s\)]+\.(?:jpg|jpeg|png|webp))', re.I)
+
+
+def poster_from_page(page_text):
+    m = PIXELBB.search(page_text) or PINIMG.search(page_text)
+    return m.group(1) if m else ""
+
+
+def esc(s):
+    return html_mod.escape(str(s))
+
+
 def write_github_page(movies, out):
-    # A clean, self-contained GitHub Pages HTML that renders the JSON feed
     cards = []
     for m in movies:
-        cards.append(f'''<div class="card">
-  <img src="{m['poster'] or 'https://placehold.co/300x450/0b1a2f/d4a74a?text=Hindi'}" alt="{m['title']}">
+        poster = m.get("poster") or placeholder(m["title"])
+        onerror = 'this.onerror=null;this.src=' + json.dumps(placeholder(m["title"]))
+        mags = "".join(
+            f'<a class="magnet" href="{mg}" target="_blank">Magnet {j+1}</a>'
+            for j, mg in enumerate(m["magnets"][:4])
+        ) or "<span style='color:var(--muted);font-size:12px'>no magnets</span>"
+        lang_tag = "+".join(m.get("langs", [])[:3])
+        tags = "".join(f"<span>{esc(x)}</span>" for x in [m["res"], m["quality"], lang_tag, f"{len(m['magnets'])} magnets"])
+        cards.append(f"""<div class="card">
+  <img src="{poster}" alt="{esc(m['title'])}" loading="lazy" onerror="{onerror}">
   <div class="info">
-    <h3>{m['title']} <span class="yr">{m['year']}</span></h3>
-    <div class="tags"><span>{m['res']}</span><span>{m['quality']}</span><span>{len(m['magnets'])} magnets</span></div>
-    <div class="mag">{"".join(f'<a class="magnet" href="{mg}" target="_blank">Magnet {i+1}</a>' for i, mg in enumerate(m["magnets"])) or "<span style='color:var(--muted)'>no magnets yet</span>"}</div>
+    <h3>{esc(m['title'])} <span class="yr">{m['year'] or ''}</span></h3>
+    <div class="tags">{tags}</div>
+    <div class="mag">{mags}</div>
     <a class="topic" href="{m['topic_url']}" target="_blank">View release</a>
   </div>
-</div>''')
-    html = f'''<!DOCTYPE html>
+</div>""")
+
+    n = len(movies)
+    today = time.strftime("%Y-%m-%d")
+    html = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Latest Hindi WEB-DL 1080p/720p</title>
+<title>Latest WEB-DL &middot; Hindi / Tamil / Telugu</title>
 <style>
-:root{{--navy:#0b1a2f;--gold:#d4a74a;--bg:#0b1a2f;--card:#12213a;--text:#e8eefc;--muted:#8aa0c4}}
+:root{{--navy:#0b1a2f;--gold:#d4a74a;--bg:#0a1424;--card:#12213a;--card2:#16263f;--text:#e8eefc;--muted:#8aa0c4}}
 *{{box-sizing:border-box}}
 body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}}
-header{{padding:28px 20px;max-width:1100px;margin:0 auto}}
-header h1{{margin:0;font-size:26px;color:var(--gold)}}
-header p{{color:var(--muted);margin:6px 0 0}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;max-width:1100px;margin:0 auto;padding:0 20px 60px}}
-.card{{background:var(--card);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}}
-.card img{{width:100%;height:200px;object-fit:cover;background:#1a2b48}}
-.info{{padding:12px}}
-h3{{font-size:15px;margin:0 0 8px;line-height:1.3}}
-.yr{{color:var(--muted);font-size:13px}}
-.tags span{{display:inline-block;background:#1c3050;color:var(--muted);font-size:11px;padding:2px 8px;border-radius:10px;margin-right:5px}}
+header{{padding:32px 20px 12px;max-width:1240px;margin:0 auto}}
+header h1{{margin:0;font-size:28px;font-weight:700;color:var(--gold);letter-spacing:-.3px}}
+header p{{color:var(--muted);margin:8px 0 0;font-size:14px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;max-width:1240px;margin:0 auto;padding:18px 20px 60px}}
+.card{{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid #1c3050;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:transform .18s ease,box-shadow .18s ease}}
+.card:hover{{transform:translateY(-4px);box-shadow:0 12px 30px rgba(0,0,0,.5);border-color:var(--gold)}}
+.card img{{width:100%;aspect-ratio:2/3;object-fit:cover;background:#1a2b48;display:block}}
+.info{{padding:14px 14px 16px;flex:1;display:flex;flex-direction:column}}
+h3{{font-size:15px;font-weight:600;margin:0 0 6px;line-height:1.3}}
+.yr{{color:var(--muted);font-size:13px;font-weight:400;margin-left:4px}}
+.tags{{margin-top:auto}}
+.tags span{{display:inline-block;background:#1c3050;color:#bcd0f0;font-size:11px;padding:3px 9px;border-radius:20px;margin:0 4px 4px 0}}
 .mag{{margin-top:10px}}
-a.magnet{{display:inline-block;background:var(--gold);color:#0b1a2f;font-size:12px;font-weight:600;text-decoration:none;padding:5px 10px;border-radius:6px;margin:3px 4px 0 0}}
-a.topic{{color:var(--muted);font-size:11px;text-decoration:underline;margin-top:8px;display:inline-block}}
+a.magnet{{display:inline-block;background:var(--gold);color:#0b1a2f;font-size:12px;font-weight:600;text-decoration:none;padding:6px 11px;border-radius:8px;margin:3px 5px 0 0;transition:filter .15s}}
+a.magnet:hover{{filter:brightness(1.08)}}
+a.topic{{color:var(--muted);font-size:11px;text-decoration:underline;margin-top:9px;display:inline-block;width:fit-content}}
+footer{{text-align:center;color:var(--muted);padding:0 20px 44px;font-size:13px;max-width:1240px;margin:0 auto}}
 </style></head>
 <body>
 <header>
-  <h1>Latest Hindi WEB-DL 1080p/720p</h1>
-  <p>Auto-updated feed &middot; WEB-DL / BluRay only (no HDTC, DVDrip, PreDVDRip) &middot; {len(movies)} titles &middot; {time.strftime("%Y-%m-%d")}</p>
+  <h1>Latest WEB-DL / BluRay &middot; Hindi / Tamil / Telugu</h1>
+  <p>Auto-updated feed &middot; {n} titles &middot; {today} &middot; Click a Magnet to open in Kodi (Elementum/Torrest) or a torrent client</p>
 </header>
 <div class="grid">
 {chr(10).join(cards)}
 </div>
-<p style="text-align:center;color:var(--muted);padding:0 20px 40px">Generated from 1TamilMV &middot; Click a Magnet to open in a torrent client / Kodi (Elementum/Torrest)</p>
-</body></html>'''
+<footer>Generated from 1TamilVB &middot; multi-language releases &middot; tap a Magnet to seed in a torrent client / Kodi.</footer>
+</body></html>"""
     with open(out, "w") as f:
         f.write(html)
 
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--json", default="hindi_feed.json")
-    ap.add_argument("--html", default="hindi_page.html")
-    ap.add_argument("--limit", type=int, default=40)
+    ap.add_argument("--json", default="feed.json")
+    ap.add_argument("--html", default="index.html")
+    ap.add_argument("--limit", type=int, default=60)
     args = ap.parse_args()
 
     base = resolve_site("1tamilmv")
     if not base.startswith("http"):
         base = "https://" + base
-    print(f"Live 1TamilMV mirror: {base}", file=sys.stderr)
-    movies = scrape(base)
-    # Sort: newest first is natural from the feed; dedupe already done
-    movies = movies[:args.limit]
+    print(f"Live 1TamilVB mirror: {base}", file=sys.stderr)
+
+    movies = scrape(base, args.limit)
+    movies.sort(key=lambda m: (m["title"], m["year"]))
+    for m in movies:
+        if not m["poster"]:
+            m["poster"] = placeholder(m["title"])
+
     with open(args.json, "w") as f:
         json.dump(movies, f, indent=2)
     write_github_page(movies, args.html)
+
     print(f"\nWrote {len(movies)} titles -> {args.json} + {args.html}", file=sys.stderr)
-    for m in movies[:8]:
-        q = [m['quality'] + ' ' + m['res']]
-        print(f"  - {m['title'][:48]:50} ({m['year']}) {m['quality']} {m['res']} | {len(m['magnets'])} magnet(s)", file=sys.stderr)
+    for m in movies[:30]:
+        print(f"  - {m['title'][:44]:44} {m['res']:6} {m['quality']:8} {','.join(m['langs'])[:12]:12} | {len(m['magnets'])} magnet(s)", file=sys.stderr)
+
 
 if __name__ == "__main__":
     main()
