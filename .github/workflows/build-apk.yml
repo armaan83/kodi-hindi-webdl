@@ -19,25 +19,26 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configure Android (use runner's preinstalled SDK)
+      - name: Configure Android (install cmdline-tools fresh)
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          set +e
+          echo "ANDROID_HOME=[$ANDROID_HOME]"
+          # Install cmdline-tools unconditionally into a known dir
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sL https://dl.google.com/android/repository/commandlinetools-linux-11076764_latest.zip -o /tmp/clt.zip
+          unzip -q -o /tmp/clt.zip -d /tmp
+          # The zip extracts to /tmp/cmdline-tools; move to latest
+          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+          mv /tmp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          # Write to GITHUB_PATH so later steps see sdkmanager
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          # Install the platform/build-tools if missing (runner may ship base SDK)
-          (sdkmanager --list 2>/dev/null | grep -q "android-34" || \
-           yes | sdkmanager "platforms;android-34" "build-tools;34.0.0") || echo "sdkmanager not found, will try cmdline-tools install"
-          # If sdkmanager entirely absent, install cmdline-tools
-          if ! command -v sdkmanager &>/dev/null; then
-            mkdir -p "$ANDROID_HOME/cmdline-tools"
-            curl -sL https://dl.google.com/android/repository/commandlinetools-linux-11076764_latest.zip -o /tmp/clt.zip
-            unzip -q /tmp/clt.zip -d /tmp
-            mv /tmp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
-            export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          fi
-          command -v sdkmanager && sdkmanager --version
-          yes | sdkmanager --licenses || true
+          yes | sdkmanager --licenses
           sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "SDK install exit: $?"
+          ls "$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || echo "(no platforms dir yet)"
 
       - name: Install Gradle
         run: |
