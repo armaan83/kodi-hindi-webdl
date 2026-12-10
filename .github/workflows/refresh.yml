@@ -29,8 +29,8 @@ jobs:
 
       - name: Scrape + generate feed and page
         run: |
-          python build_hindi_feed.py --limit 60 --json feed.json --html index.html
-          python -c "import json;d=json.load(open('feed.json'));print(len(d),'titles')"
+          python build_hindi_feed.py --limit 60 --dh-limit 15 --json feed.json --html index.html
+          python -c "import json;d=json.load(open('feed.json'));dh=sum(1 for m in d if m.get('watchlist')=='DownloadHub');print(len(d),'titles (',dh,'via DownloadHub )')"
 
       - name: Commit fresh feed
         run: |
