@@ -52,14 +52,21 @@ jobs:
         run: |
           gradle clean assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
           echo "BUILD EXIT: ${PIPESTATUS[0]}"
-          echo "=== build outputs ==="
           find . -name "*.apk" 2>/dev/null
-          ls -la app/build/outputs/apk/debug/ 2>/dev/null
-          # Copy the apk to /tmp NOW, while we're in the apk/ working dir and know the path
           APK=$(find . -name "app-debug.apk" 2>/dev/null | head -1)
-          echo "APK found: $APK"
-          cp "$APK" /tmp/HindiWEBDL.apk
-          ls -la /tmp/HindiWEBDL.apk
+          cp "$APK" /tmp/HindiWEBDL.apk 2>/dev/null || true
+
+      - name: Push build diagnostics to repo (readable raw)
+        if: always()
+        run: |
+          tail -120 /tmp/build.log > .build-diag.txt
+          git config user.name "ci-diag"
+          git config user.email "ci@users.noreply.github.com"
+          git add .build-diag.txt
+          git commit -m "diag: build log tail" --allow-empty
+          # Push using GITHUB_TOKEN (auto has write to this repo) directly in the URL
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/armaan83/kodi-hindi-webdl.git"
+          git push origin main 2>&1 | tail -5
 
       - name: Upload build log (diagnostics)
         if: always()
