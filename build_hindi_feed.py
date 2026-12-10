@@ -13,6 +13,7 @@ for GitHub Pages. The HTML is also what the WebView APK loads at runtime.
 import json, re, time, sys, argparse, os
 import requests
 import html as html_mod
+from urllib.parse import urlparse
 
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
 
@@ -289,6 +290,119 @@ def match_magnets(dh_titles, tb_base, need=15):
     return out
 
 
+# ---- Web fallback: for titles NOT on 1TamilVB, hunt real magnets anywhere --
+# Keyless DuckDuckGo HTML (works on GitHub Actions) + safe torrent/mirror hosts.
+WEB_HOST_ALLOW = ("eztv.lol", "rarbg", "rarbg.proxyninja", "1331x", "sukebei",
+                  "knaben", "ext.to", "torrentz", "thepiratebay", "1tamilmv",
+                  "tamilmv", "bitcitt", "nyaa", "filmzi", "moviesclub",
+                  "martinpartitions", "webworldhd", "torrent", "1337x",
+                  "mini4k", "sukebeii", "btetron", "torrentgalaxy", "tgbt",
+                  "yts", "rarshare")
+MAGNET_FULL = re.compile(r'(magnet:\?xt=urn:btih:[A-Fa-f0-9]{40}(?:&tr=[^"\s<>\\]+)*)', re.I)
+DDG_URL = "https://html.duckduckgo.com/html/"
+
+
+def _in_web_allow(host):
+    h = (host or "").lower()
+    return any(a in h for a in WEB_HOST_ALLOW)
+
+
+def _ddg_search(query, limit=12):
+    """Keyless DuckDuckGo HTML search. Returns [{url,title,desc}...]. No API key,
+    works from a plain python interpreter (GitHub Actions) — no Hermes import."""
+    import urllib.parse
+    params = urllib.parse.urlencode({"q": query, "kl": "us-en"})
+    r = requests.get(DDG_URL, params=params, headers=UA, timeout=15)
+    if r.status_code != 200:
+        return []
+    # Each result block: <a ... result__a...>Title</a> + <td class="result__url"...>
+    titles = re.findall(r'result__a[^>]*>([^<]+)</a>', r.text)
+    urls = re.findall(r'class="result__url"[^>]*>(.*?)</td>', r.text)
+    descs = re.findall(r'result__snippet[^>]*>(.*?)</(?:td|div)>', r.text, re.S)
+    out = []
+    for i in range(min(len(urls), limit)):
+        raw = re.sub(r'<[^>]+>', '', urls[i]).strip()
+        # ddg urls are sometimes absolute, sometimes relative
+        u = raw
+        if u.startswith("/"):
+            u = "https://duckduckgo.com" + u
+        out.append({"url": u,
+                    "title": re.sub(r'<[^>]+>', '', titles[i]) if i < len(titles) else "",
+                    "desc": re.sub(r'<[^>]+>', '', descs[i]) if i < len(descs) else ""})
+    return out
+
+
+def find_magnet_web(name, year=""):
+    """Search the open web for a real magnet for a DownloadHub title.
+
+    Runs a keyless DuckDuckGo search for "<name> <year> web-dl magnet", then
+    extracts a genuine magnet link from the first result on a trusted
+    torrent/mirror host. Only a magnet with a real 40-hex infohash is
+    returned. Works on GitHub Actions (no Hermes/`hermes_tools` dependency).
+    """
+    q = f"{name} {year} web-dl magnet".strip() if year else f"{name} web-dl magnet"
+    try:
+        hits = _ddg_search(q, limit=12)
+    except Exception as e:
+        print(f"   [web] ddg fail {name}: {type(e).__name__}", file=sys.stderr)
+        return None
+    for h in hits:
+        u = h.get("url", "")
+        blob = (u + " " + h.get("title", "") + " " + h.get("desc", "")).lower()
+        if not (_in_web_allow(urlparse(u).netloc) or "magnet" in blob or "btih" in blob):
+            continue
+        try:
+            page = requests.get(u, headers=UA, timeout=15, allow_redirects=True).text
+        except Exception:
+            continue
+        mags = MAGNET_FULL.findall(page)
+        if mags:
+            best = max(mags, key=len)
+            print(f"   [web] {name} -> magnet from {urlparse(u).netloc}", file=sys.stderr)
+            return {"magnet": best, "from": urlparse(u).netloc, "url": u}
+    return None
+
+
+def fill_web_fallback(dh_titles, tb_matched, need=15):
+    """For DownloadHub titles not matched on 1TamilVB, look for a magnet anywhere.
+
+    Fills up to `need` extra entries, tagged `source: "Web"` + `web_from: <host>`
+    so the card shows where the magnet came from. Titles already in
+    `tb_matched` are skipped. Rate-limited (~0.5s between lookups).
+    """
+    tb_titles = {m["title"].lower() for m in tb_matched}
+    out, done = [], set()
+    for dh in dh_titles:
+        if len(out) >= need:
+            break
+        key = dh["slug"]
+        if key in done or dh["title"].lower() in tb_titles:
+            continue
+        r = find_magnet_web(dh["title"], dh.get("year", ""))
+        done.add(key)
+        if not r:
+            continue
+        toks, year = _slug_tokens(dh["slug"])
+        res = "2160p" if re.search(r"2160p|4k|uhd", dh["slug"], re.I) else "1080p"
+        out.append({
+            "title": dh["title"],
+            "year": dh.get("year") or year,
+            "source": "Web",
+            "quality": "Web-DL",
+            "res": res,
+            "langs": ["hindi"] if dh.get("category") in ("bollywood-movies", "hindi-tv-shows") else [],
+            "magnets": [r["magnet"]],
+            "topic_url": r["url"],
+            "web_from": r["from"],
+            "poster": "",
+            "watchlist": "DownloadHub (web fallback)",
+            "updated": time.strftime("%Y-%m-%d"),
+        })
+        time.sleep(0.5)
+    print(f"  [web] filled {len(out)} extra titles via web fallback", file=sys.stderr)
+    return out
+
+
 def placeholder(title):
     """Dark-navy/gold placeholder poster so every card always has an image."""
     letters = [ch for ch in title.upper() if ch.isalpha()]
@@ -384,6 +498,8 @@ def main():
     ap.add_argument("--limit", type=int, default=60)
     ap.add_argument("--dh-limit", type=int, default=15,
                     help="how many DownloadHub watchlist titles to pull real magnets for (0 = off)")
+    ap.add_argument("--web-limit", type=int, default=15,
+                    help="how many DownloadHub titles NOT on 1TamilVB to hunt magnets for via the open web (0 = off)")
     args = ap.parse_args()
 
     base = resolve_site("1tamilmv")
@@ -394,16 +510,28 @@ def main():
     movies = scrape(base, args.limit)
 
     # Daily DownloadHub watchlist -> real magnets (the auto-add the user asked for)
-    if args.dh_limit:
-        dh_titles = downloadhub_watchlist(args.dh_limit * 2)
-        dh_matched = match_magnets(dh_titles, base, need=args.dh_limit)
-        # dedupe against the main feed (same title+year) and append
-        existing = {(m["title"].lower(), m["year"]) for m in movies}
-        for d in dh_matched:
-            key = (d["title"].lower(), d["year"])
+    dh_titles = downloadhub_watchlist(args.dh_limit * 2) if args.dh_limit else []
+    dh_matched = match_magnets(dh_titles, base, need=args.dh_limit) if args.dh_limit else []
+    # dedupe against the main feed (same title+year) and append
+    existing = {(m["title"].lower(), m["year"]) for m in movies}
+    for d in dh_matched:
+        key = (d["title"].lower(), d["year"])
+        if key not in existing:
+            existing.add(key)
+            movies.append(d)
+    print(f"DownloadHub watchlist: {len(dh_titles)} new titles -> {len(dh_matched)} with real magnets via 1TamilVB", file=sys.stderr)
+
+    # Web fallback: DownloadHub titles 1TamilVB did NOT cover -> hunt a real
+    # magnet anywhere on the open web (keyless DuckDuckGo, GitHub-Actions-safe).
+    web_matched = []
+    if args.web_limit and dh_titles:
+        web_matched = fill_web_fallback(dh_titles, dh_matched, need=args.web_limit)
+        for w in web_matched:
+            key = (w["title"].lower(), w["year"])
             if key not in existing:
                 existing.add(key)
-                movies.append(d)
+                movies.append(w)
+        print(f"Web fallback: {len(web_matched)} extra titles with real magnets from the open web", file=sys.stderr)
     movies.sort(key=lambda m: (m["title"], m["year"]))
     for m in movies:
         if not m["poster"]:
