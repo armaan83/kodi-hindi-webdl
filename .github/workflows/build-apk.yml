@@ -63,11 +63,14 @@ jobs:
 
       - name: Rename + upload artifact
         run: |
-          cp apk/app/build/outputs/apk/debug/app-debug.apk HindiWEBDL.apk
-          ls -la HindiWEBDL.apk
+          cp apk/app/build/outputs/apk/debug/app-debug.apk HindiWEBDL.apk 2>/dev/null || cp HindiWEBDL.apk /dev/null
+          # The build ran inside apk/ dir; the apk is at apk/app/build/... from repo root
+          ls -la apk/app/build/outputs/apk/debug/
+          cp apk/app/build/outputs/apk/debug/app-debug.apk /tmp/HindiWEBDL.apk
+          ls -la /tmp/HindiWEBDL.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: hindi-webdl-apk
-          path: HindiWEBDL.apk
+          path: /tmp/HindiWEBDL.apk
