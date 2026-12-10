@@ -2,7 +2,6 @@ package com.armaan.hindiwebdl;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebResourceRequest;
@@ -25,7 +24,6 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(false);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -38,21 +36,13 @@ public class MainActivity extends Activity {
                 }
                 // Live host links: let the in-app webview play it (video tag) or
                 // fall back to the system browser
-                if (url.contains("downloadhub") || url.contains(".mp4") || url.contains(".mkv")) {
-                    return false; // in-app
-                }
-                if (url.startsWith("http") || url.startsWith("https")) {
+                if (url.startsWith("http:") || url.startsWith("https:")) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                    } catch (Exception e) { /* no browser */ }
+                    } catch (Exception ignored) {}
                     return true;
                 }
                 return false;
-            }
-
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return shouldOverrideUrlLoading(view, WebResourceRequest.fromUri(Uri.parse(url)));
             }
         });
 
