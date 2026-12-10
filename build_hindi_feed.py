@@ -161,7 +161,7 @@ def write_github_page(movies, out):
   <div class="info">
     <h3>{m['title']} <span class="yr">{m['year']}</span></h3>
     <div class="tags"><span>{m['res']}</span><span>{m['quality']}</span><span>{len(m['magnets'])} magnets</span></div>
-    <div class="mag">{" ".join('<a class="magnet" href="{mg}" target="_blank">Magnet {i+1}</a>' for i, mg in enumerate(m['magnets']))}</div>
+    <div class="mag">{"".join(f'<a class="magnet" href="{mg}" target="_blank">Magnet {i+1}</a>' for i, mg in enumerate(m["magnets"])) or "<span style='color:var(--muted)'>no magnets yet</span>"}</div>
     <a class="topic" href="{m['topic_url']}" target="_blank">View release</a>
   </div>
 </div>''')
