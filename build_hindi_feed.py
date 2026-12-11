@@ -410,6 +410,30 @@ def placeholder(title):
     return f"https://placehold.co/400x600/0b1a2f/d4a74a/png?text={initials}&font=playfair-display"
 
 
+# ---- YouTube trailer: keyless, works on GitHub Actions (no API key) -------
+def youtube_trailer(title, year=""):
+    """Return a youtube.com/embed/<id> URL for the movie's official trailer.
+
+    Keyless: hits the youtube results page and grabs the first videoId.
+    Falls back to None when no video is found.
+    """
+    q = f"{title} {year} official trailer" if year else f"{title} trailer"
+    try:
+        r = requests.get(
+            "https://www.youtube.com/results",
+            params={"search_query": q},
+            headers=UA, timeout=12,
+        )
+        vids = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)
+        # filter out the obvious shorts/livestream markers by picking the first
+        # stable one (youtube puts the main match first).
+        if vids:
+            return f"https://www.youtube.com/embed/{vids[0]}"
+    except Exception:
+        pass
+    return None
+
+
 # Poster: the movie poster embedded in the 1TamilVB post body lives on
 # pixelbb.com (or i.pinimg.com) — the FIRST non-site image after the post's
 # own logo. This is reliable and needs no API key.
@@ -436,12 +460,20 @@ def write_github_page(movies, out):
     for i, m in enumerate(movies):
         poster = m.get("poster") or placeholder(m["title"])
         onerror = 'this.onerror=null;this.src=' + json.dumps(placeholder(m["title"]))
+        # Copyable magnet: a click copies the FULL magnet string to the clipboard
+        # so the user can paste it straight into Elementum/Torrest in Kodi.
         mags = "".join(
-            f'<a class="magnet" href="{mg}" target="_blank">Magnet {j+1}</a>'
-            for j, mg in enumerate(m["magnets"][:4])
-        ) or "<span style='color:var(--muted);font-size:12px'>no magnets</span>"
+            f'<button class="magnet" data-magnet="{mg}" onclick="copyMagnet(this)" title="Click to copy magnet">Magnet {j+1} &middot; copy</button>'
+            f'<button class="stream" data-magnet="{mg}" onclick="streamMagnet(this)" title="Play in browser">&#9654; Play</button>'
+            for j, mg in enumerate(m["magnets"][:3])
+        ) or "<span class='nomag'>no magnets</span>"
+        # YouTube trailer (open in a modal or new tab)
+        trailer_html = (
+            f'<button class="trailer" data-trailer="{m["trailer"]}" onclick="playTrailer(this.dataset.trailer)">&#9658; Trailer</button>'
+            if m.get("trailer") else ""
+        )
         lang_tag = "+".join(m.get("langs", [])[:3])
-        tags = "".join(f"<span>{esc(x)}</span>" for x in [m["res"], m["quality"], lang_tag, f"{len(m['magnets'])} magnets"])
+        tags = "".join(f"<span>{esc(x)}</span>" for x in [m["res"], m["quality"], lang_tag, f"{len(m['magnets'])}"])
         if m.get("watchlist"):
             tags += f'<span class="dh">via {esc(m["watchlist"])}</span>'
         # data attrs for JS filtering + similar
@@ -451,13 +483,13 @@ def write_github_page(movies, out):
                 f'data-lang="{esc(lang_tag.lower())}" '
                 f'data-tokens="{esc(",".join(sorted(toks)))}"')
         cards.append(f"""<div class="card" {data}>
-  <img src="{poster}" alt="{esc(m['title'])}" loading="lazy" onerror="{onerror}">
+  <div class="poster"><img src="{poster}" alt="{esc(m['title'])}" loading="lazy" onerror="{onerror}"></div>
   <div class="info">
     <h3>{esc(m['title'])} <span class="yr">{m['year'] or ''}</span></h3>
     <div class="tags">{tags}</div>
-    <div class="mag">{mags}</div>
+    <div class="actions">{mags}{trailer_html}</div>
     <a class="topic" href="{m['topic_url']}" target="_blank">View release</a>
-    <button class="sim" data-i="{i}" onclick="showSimilar(this)">\u2728 Similar</button>
+    <button class="sim" data-i="{i}" onclick="showSimilar(this)">&#10024; Similar</button>
     <div class="simpanel" id="sim-{i}"></div>
   </div>
 </div>""")
@@ -491,6 +523,14 @@ def write_github_page(movies, out):
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Latest WEB-DL &middot; Hindi / Tamil / Telugu</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="theme-color" content="#0b1a2f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 :root{{{{--navy:#0b1a2f;--gold:#d4a74a;--bg:#0a1424;--card:#12213a;--card2:#16263f;--text:#e8eefc;--muted:#8aa0c4}}}}
 *{{{{box-sizing:border-box}}}}
@@ -503,21 +543,31 @@ header p{{{{color:var(--muted);margin:8px 0 0;font-size:14px}}}}
 #q:focus{{{{border-color:var(--gold)}}}}
 .sel{{{{background:#0f1f38;border:1px solid #1c3050;color:var(--text);font-size:13px;padding:10px 12px;border-radius:12px;outline:none}}}}
 #count{{{{color:var(--muted);font-size:13px;padding:0 20px;max-width:1240px;margin:6px auto;display:block}}}}
-.grid{{{{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;max-width:1240px;margin:0 auto;padding:14px 20px 60px}}}}
-.card{{{{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid #1c3050;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:transform .18s ease,box-shadow .18s ease}}}}
+.grid{{{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:20px;max-width:1320px;margin:0 auto;padding:14px 20px 60px}}}}
+.card{{{{position:relative;background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid #1c3050;border-radius:18px;overflow:hidden;display:flex;flex-direction:column;min-height:430px;transition:transform .18s ease,box-shadow .18s ease,border-color .18s}}}}
 .card.hide{{{{display:none}}}}
-.card:hover{{{{transform:translateY(-4px);box-shadow:0 12px 30px rgba(0,0,0,.5);border-color:var(--gold)}}}}
-.card img{{{{width:100%;aspect-ratio:2/3;object-fit:cover;background:#1a2b48;display:block}}}}
+.card:hover{{{{transform:translateY(-5px);box-shadow:0 16px 36px rgba(0,0,0,.55);border-color:var(--gold)}}}}
+.poster{{{{position:relative;width:100%;aspect-ratio:2/3;background:#1a2b48;overflow:hidden}}}}
+.card .poster img{{{{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s ease}}}}
+.card:hover .poster img{{{{transform:scale(1.05)}}}}
+.poster::after{{{{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(6,12,22,.85));pointer-events:none}}}}
+.playchip{{{{position:absolute;left:0;right:0;bottom:10px;margin:0 auto;width:max-content;padding:5px 12px;background:rgba(212,167,74,.92);color:#0b1a2f;font-size:11px;font-weight:700;border-radius:20px;z-index:2;letter-spacing:.3px}}}}
 .info{{{{padding:14px 14px 16px;flex:1;display:flex;flex-direction:column}}}}
 h3{{{{font-size:15px;font-weight:600;margin:0 0 6px;line-height:1.3}}}}
 .yr{{{{color:var(--muted);font-size:13px;font-weight:400;margin-left:4px}}}}
 .tags{{{{margin-top:auto}}}}
 .tags span{{{{display:inline-block;background:#1c3050;color:#bcd0f0;font-size:11px;padding:3px 9px;border-radius:20px;margin:0 4px 4px 0}}}}
-.mag{{{{margin-top:10px}}}}
-a.magnet{{{{display:inline-block;background:var(--gold);color:#0b1a2f;font-size:12px;font-weight:600;text-decoration:none;padding:6px 11px;border-radius:8px;margin:3px 5px 0 0;transition:filter .15s}}}}
-a.magnet:hover{{{{filter:brightness(1.08)}}}}
+.actions{{{{margin-top:10px;display:flex;flex-wrap:wrap;gap:5px}}}}
+button.magnet{{{{display:inline-block;appearance:none;background:var(--gold);color:#0b1a2f;font-size:12px;font-weight:600;border:none;padding:6px 11px;border-radius:8px;cursor:pointer;transition:filter .15s;line-height:1.2}}}}
+button.magnet:hover{{{{filter:brightness(1.08)}}}}
+button.magnet.copied{{{{background:#4be0a1;color:#06281a}}}}
+button.stream{{{{display:inline-block;appearance:none;background:#1c3050;color:#e8eefc;font-size:12px;font-weight:600;border:1px solid #2a4470;padding:6px 10px;border-radius:8px;cursor:pointer;transition:all .15s;line-height:1.2}}}}
+button.stream:hover{{{{color:var(--gold);border-color:var(--gold)}}}}
+button.trailer{{{{display:inline-block;appearance:none;background:#1c3050;color:#bcd0f0;font-size:12px;font-weight:600;border:1px solid #1c3050;padding:6px 11px;border-radius:8px;cursor:pointer;transition:all .15s;line-height:1.2}}}}
+button.trailer:hover{{{{color:var(--gold);border-color:var(--gold)}}}}
+.nomag{{{{color:var(--muted);font-size:12px;padding:3px 4px}}}}
 a.topic{{{{color:var(--muted);font-size:11px;text-decoration:underline;margin-top:9px;display:inline-block;width:fit-content}}}}
-.sim{{{{margin-top:9px;background:transparent;border:1px solid #1c3050;color:var(--muted);font-size:11px;padding:5px 10px;border-radius:8px;cursor:pointer;width:fit-content;transition:all .15s}}}}
+.sim{{{{margin-top:9px;appearance:none;background:transparent;border:1px solid #1c3050;color:var(--muted);font-size:11px;padding:5px 10px;border-radius:8px;cursor:pointer;width:fit-content;transition:all .15s}}}}
 .sim:hover{{{{color:var(--gold);border-color:var(--gold)}}}}
 .simpanel{{{{margin-top:8px;display:none}}}}
 .simpanel.show{{{{display:block}}}}
@@ -525,7 +575,14 @@ a.topic{{{{color:var(--muted);font-size:11px;text-decoration:underline;margin-to
 .simpanel a:last-child{{{{border-bottom:none}}}}
 .simpanel a:hover{{{{color:var(--gold)}}}}
 .simpanel .lbl{{{{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;display:block}}}}
-footer{{{{text-align:center;color:var(--muted);padding:0 20px 44px;font-size:13px;max-width:1240px;margin:0 auto}}}}
+.toast{{{{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(30px);background:var(--gold);color:#0b1a2f;font-weight:600;font-size:13px;padding:10px 18px;border-radius:10px;opacity:0;pointer-events:none;transition:all .25s;z-index:50;box-shadow:0 6px 20px rgba(0,0,0,.4)}}}}
+.toast.show{{{{opacity:1;transform:translateX(-50%) translateY(0)}}}}
+.modal{{{{display:none;position:fixed;inset:0;background:rgba(4,8,15,.92);z-index:60;align-items:center;justify-content:center;padding:16px}}}}
+.modal.show{{{{display:flex}}}}
+.modal .box{{{{width:100%;max-width:720px;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;position:relative;box-shadow:0 20px 60px rgba(0,0,0,.6)}}}}
+.modal .box iframe{{{{width:100%;height:100%;border:0;display:block}}}}
+.modal .close{{{{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);color:#fff;border:none;font-size:14px;width:34px;height:34px;border-radius:50%;cursor:pointer;z-index:2}}}}
+footer{{{{text-align:center;color:var(--muted);padding:0 20px 44px;font-size:13px;max-width:1320px;margin:0 auto}}}}
 </style></head>
 <body>
 <header>
@@ -541,9 +598,99 @@ footer{{{{text-align:center;color:var(--muted);padding:0 20px 44px;font-size:13p
 <div class="grid" id="grid">
 {chr(10).join(cards)}
 </div>
+<div id="toast" class="toast"></div>
+<div id="player" style="display:none;position:fixed;inset:0;background:rgba(3,6,12,.96);z-index:70;flex-direction:column;align-items:center;justify-content:center;padding:16px">
+  <div style="width:100%;max-width:920px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <span style="color:var(--gold);font-weight:600;font-size:14px">In-browser player &middot; WebTorrent</span>
+      <button onclick="closePlayer()" style="appearance:none;background:#1c3050;color:#e8eefc;border:none;font-size:13px;padding:7px 14px;border-radius:8px;cursor:pointer">&times; Close</button>
+    </div>
+    <video id="pvideo" controls style="width:100%;max-height:70vh;background:#000;border-radius:12px"></video>
+    <div id="pstatus" style="color:var(--muted);font-size:13px;margin-top:8px;text-align:center"></div>
+  </div>
+</div>
+<div class="modal" id="modal">
+  <div class="box">
+    <button class="close" onclick="closeModal()">&times;</button>
+    <iframe id="modal-iframe" src="" allow="autoplay; fullscreen" allowfullscreen></iframe>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/webtorrent@latest/dist/webtorrent.min.js" crossorigin="anonymous"></script>
 <script>
 const SIM = {similar_json};
 const CARDS = [...document.querySelectorAll('.card')];
+// ---- magnet copy + toast ----
+function showToast(msg){{
+  var t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(showToast._t); showToast._t=setTimeout(function(){{t.classList.remove('show');}},1800);
+}}
+function copyMagnet(btn){{
+  var m=btn.dataset.magnet;
+  function done(){{
+    var old=btn.textContent; btn.classList.add('copied'); btn.innerHTML='&#10003; Copied';
+    showToast('Magnet copied &middot; paste into Elementum/Torrest (Kodi) or any torrent client');
+    setTimeout(function(){{btn.classList.remove('copied'); btn.innerHTML=old;}},1600);
+  }}
+  if(navigator.clipboard && navigator.clipboard.writeText){{
+    navigator.clipboard.writeText(m).then(done,function(){{ fallback(); }});
+  }} else {{ fallback(); }}
+  function fallback(){{
+    var ta=document.createElement('textarea'); ta.value=m; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{{document.execCommand('copy');}}catch(e){{}}
+    document.body.removeChild(ta); done();
+  }}
+}}
+// ---- trailer modal ----
+function playTrailer(src){{
+  var modal=document.getElementById('modal'); var f=document.getElementById('modal-iframe');
+  f.src=src.replace('/embed/','/embed/')+'?autoplay=1';
+  modal.classList.add('show');
+}}
+function closeModal(){{
+  var modal=document.getElementById('modal'); var f=document.getElementById('modal-iframe');
+  f.src=''; modal.classList.remove('show');
+}}
+document.getElementById('modal').addEventListener('click',function(e){{ if(e.target===this) closeModal(); }});
+// ---- register service worker (PWA / installable) ----
+if('serviceWorker' in navigator){{
+  window.addEventListener('load',function(){{
+    navigator.serviceWorker.register('service-worker.js').catch(function(){{}});
+  }});
+}}
+// ---- WebTorrent in-browser player (stream a magnet directly in the tab) ----
+function streamMagnet(btn){{
+  var m=btn.dataset.magnet; if(!window.WebTorrent){{ showToast('WebTorrent not loaded yet &middot; try again in a sec'); return; }}
+  openPlayer(m);
+}}
+function openPlayer(magnet){{
+  var player=document.getElementById('player');
+  player.style.display='flex';
+  if(player._client){{ try{{player._client.destroy();}}catch(e){{}} player._client=null; }}
+  var status=document.getElementById('pstatus');
+  status.textContent='Starting WebTorrent client &middot; connecting to trackers…';
+  var client=new WebTorrent();
+  player._client=client;
+  client.on('error',function(err){{ status.textContent='Player error: '+(err&&err.message?err.message:err); }});
+  client.add(magnet,function(torrent){{
+    if(!torrent) return;
+    status.textContent='Fetching '+(torrent.name||'torrent')+' …';
+    // pick the largest video file
+    var vids=(torrent.files||[]).filter(function(f){{return /\.(mp4|m4v|mkv|avi|webm|mov|wmv|mpg|mpeg)$/i.test(f.name);}});
+    var file=vids.sort(function(a,b){{return b.length-a.length;}})[0];
+    if(!file){{ status.textContent='No playable video file found in this torrent (tried '+torrent.files.length+' files).'; return; }}
+    status.textContent='Streaming "'+file.name+'" ('+(Math.round(file.length/1048576)/1000)+' MB) — starts once a few pieces download.';
+    var el=document.getElementById('pvideo');
+    var reader=file.createReadStream();
+    var chunks=[]; reader.on('data',function(c){{chunks.push(c);}});
+    reader.on('end',function(){{ el.src=URL.createObjectURL(new Blob(chunks)); el.load(); el.play().catch(function(){{}}); }});
+  }});
+}}
+function closePlayer(){{
+  var player=document.getElementById('player'); player.style.display='none';
+  if(player._client){{ try{{player._client.destroy();}}catch(e){{}} player._client=null; }}
+  document.getElementById('pvideo').src='';
+}}
 (function(){{
   var lsel = document.getElementById('flang'), rsel = document.getElementById('fres');
   var L = new Set(), R = new Set();
@@ -648,6 +795,8 @@ def main():
     for m in movies:
         if not m["poster"]:
             m["poster"] = placeholder(m["title"])
+        # YouTube trailer (keyless). One request per title — fine at feed size.
+        m["trailer"] = youtube_trailer(m["title"], m.get("year", "")) or ""
 
     with open(args.json, "w") as f:
         json.dump(movies, f, indent=2)
