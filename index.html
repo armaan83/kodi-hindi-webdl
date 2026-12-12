@@ -857,13 +857,21 @@ function updateKodiStatus(){
   var ip=kodiIp(), s=document.getElementById('kodi-status');
   if(!ip){ s.textContent=''; s.className=''; return; }
   s.textContent='testing…'; s.className='';
-  fetch('http://'+ip+':'+KODI_PORT+'/jsonRPCPlayer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'Application.GetProperties',params:{properties:['Version']}})}).then(function(r){
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    return r.json();
-  }).then(function(d){
-    if(d.result && d.result.Version){ s.textContent='Elementum ✓ v'+d.result.Version; s.className='ok'; }
-    else{ s.textContent='no Elementum at '+ip; s.className='err'; }
-  }).catch(function(){ s.textContent='unreachable at '+ip; s.className='err'; });
+  var p=fetch('http://'+ip+':'+KODI_PORT+'/jsonRPCPlayer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'Application.GetProperties',params:{properties:['Version']}})});
+  Promise.race([
+    p.then(function(r){
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      return r.json();
+    }).then(function(d){
+      if(d.result && d.result.Version){ s.textContent='Elementum ✓ v'+d.result.Version; s.className='ok'; }
+      else{ s.textContent='no Elementum at '+ip; s.className='err'; }
+    }).catch(function(e){
+      s.textContent='can’t reach ('+e.message+') — use .magnet download instead'; s.className='err';
+    }),
+    new Promise(function(res){ setTimeout(res, 3000); }).then(function(){
+      s.textContent='timeout — Elementum may not be running or wrong IP/port'; s.className='err';
+    })
+  ]);
 }
 function discoverKodi(){
   var s=document.getElementById('kodi-status'); s.textContent='scanning…'; s.className='';
