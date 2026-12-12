@@ -899,8 +899,19 @@ function openInKodi(btn){
   downloadMagnet(magnet, btn);
 }
 function downloadMagnet(magnet, btn){
-  // Try download first, fallback to clipboard
-  var downloaded=false;
+  // Copy magnet to clipboard + try download
+  if(navigator.clipboard){
+    navigator.clipboard.writeText(magnet).then(function(){
+      if(btn){ btn.textContent='✓ copied'; btn.className='kodi sent'; }
+      var s=document.getElementById('kodi-status');
+      s.textContent='magnet link copied — open Elementum → paste to add'; s.className='ok';
+    }).catch(function(){
+      if(btn){ btn.textContent='✓ done'; btn.className='kodi sent'; }
+      var s=document.getElementById('kodi-status');
+      s.textContent='magnet link in clipboard'; s.className='ok';
+    });
+  }
+  // Also try to download as a file
   try{
     var blob = new Blob([magnet], {type:'text/plain'});
     var url = URL.createObjectURL(blob);
@@ -911,20 +922,7 @@ function downloadMagnet(magnet, btn){
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    downloaded=true;
   }catch(e){}
-  // Also copy to clipboard as fallback
-  if(navigator.clipboard){
-    navigator.clipboard.writeText(magnet).catch(function(){});
-  }
-  if(btn){ btn.textContent='✓ done'; btn.className='kodi sent'; }
-  var s=document.getElementById('kodi-status');
-  if(downloaded){
-    s.textContent='magnet file saved to Downloads + copied to clipboard';
-  } else {
-    s.textContent='magnet copied to clipboard — paste it in Kodi';
-  }
-  s.className='ok';
 }
 window.addEventListener('DOMContentLoaded',loadKodiIp);
 // ---- register service worker (PWA / installable) ----
