@@ -849,7 +849,7 @@ function closeModal(){
 document.getElementById('modal').addEventListener('click',function(e){ if(e.target===this) closeModal(); });
 document.addEventListener('keydown',function(e){ if(e.key==='Escape'){ closeModal(); document.getElementById('player').style.display='none'; }});
 // ---- Kodi / Elementum direct send ----
-var KODI_PORT = 9797; // Elementum default HTTP port
+var KODI_PORT = 1080; // Elementum HTTP port
 function kodiIp(){ return document.getElementById('kodi-ip').value.trim(); }
 function saveKodiIp(ip){ localStorage.setItem('kodi-ip', ip); updateKodiStatus(); }
 function loadKodiIp(){ var ip=localStorage.getItem('kodi-ip'); if(ip) document.getElementById('kodi-ip').value=ip; }
