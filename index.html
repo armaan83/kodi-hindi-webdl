@@ -896,26 +896,7 @@ function discoverKodi(){
 }
 function openInKodi(btn){
   var magnet=btn.dataset.magnet;
-  var ip=kodiIp();
-  var s=document.getElementById('kodi-status');
-  if(!ip){
-    // No IP — download the magnet file instead
-    downloadMagnet(magnet, btn);
-    return;
-  }
-  btn.textContent='sending…'; btn.className='kodi';
-  fetch('http://'+ip+':'+KODI_PORT+'/jsonRPCPlayer',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'Player.Open',params:{item:magnet}})
-  }).then(function(r){
-    if(r.ok){ btn.textContent='✓ sent'; btn.className='kodi sent'; s.textContent='sent to Kodi'; s.className='ok'; }
-    else{ throw new Error('HTTP '+r.status); }
-  }).catch(function(e){
-    // CORS or connection failed — fall back to download
-    s.textContent='can’t reach Kodi directly — downloading .magnet instead'; s.className='err';
-    downloadMagnet(magnet, btn);
-  });
+  downloadMagnet(magnet, btn);
 }
 function downloadMagnet(magnet, btn){
   // Create a .magnet file download
@@ -930,7 +911,7 @@ function downloadMagnet(magnet, btn){
   URL.revokeObjectURL(url);
   if(btn){ btn.textContent='✓ .magnet'; btn.className='kodi sent'; }
   var s=document.getElementById('kodi-status');
-  s.textContent='magnet file downloaded — open it in Kodi/Elementum'; s.className='ok';
+  var dl=document.createElement('div'); dl.textContent='magnet file saved to Downloads — open in Kodi/Elementum'; dl.style.cssText='position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#4be0a1;color:#06281a;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:600;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.4)'; document.body.appendChild(dl); setTimeout(function(){{ dl.remove(); }},3000);
 }
 window.addEventListener('DOMContentLoaded',loadKodiIp);
 // ---- register service worker (PWA / installable) ----
