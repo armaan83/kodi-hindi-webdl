@@ -834,28 +834,56 @@ function openPlayer(magnet){
   var player=document.getElementById('player');
   player.style.display='flex';
   if(player._client){ try{player._client.destroy();}catch(e){} player._client=null; }
+  if(player._url) URL.revokeObjectURL(player._url);
   var status=document.getElementById('pstatus');
-  status.textContent='Starting WebTorrent client &middot; connecting to trackers…';
+  var el=document.getElementById('pvideo');
+  status.textContent='Starting WebTorrent client \u00b7 connecting to trackers\u2026';
   var client=new WebTorrent();
   player._client=client;
   client.on('error',function(err){ status.textContent='Player error: '+(err&&err.message?err.message:err); });
   client.add(magnet,function(torrent){
     if(!torrent) return;
-    status.textContent='Fetching '+(torrent.name||'torrent')+' …';
-    // pick the largest video file
-    var vids=(torrent.files||[]).filter(function(f){return /\.(mp4|m4v|mkv|avi|webm|mov|wmv|mpg|mpeg)$/i.test(f.name);});
+    status.textContent='Fetching '+(torrent.name||'torrent')+' \u2026';
+    var vids=(torrent.files||[]).filter(function(f){return /\.(mp4|m4v|webm|mov)$/i.test(f.name);});
     var file=vids.sort(function(a,b){return b.length-a.length;})[0];
-    if(!file){ status.textContent='No playable video file found in this torrent (tried '+torrent.files.length+' files).'; return; }
-    status.textContent='Streaming "'+file.name+'" ('+(Math.round(file.length/1048576)/1000)+' MB) — starts once a few pieces download.';
-    var el=document.getElementById('pvideo');
+    if(!file){ status.textContent='No HTML5-playable video (mp4/webm/mov) in this torrent \u2014 files: '+((torrent.files||[]).map(function(f){return f.name;}).slice(0,3).join(', ')||'none'); return; }
+    status.textContent='Starting \u201c'+file.name+'\u201d ('+(Math.round(file.length/1048576)/1000)+' MB) \u2014 plays as soon as first bytes arrive.';
+    var chunks=[]; var started=false;
     var reader=file.createReadStream();
-    var chunks=[]; reader.on('data',function(c){chunks.push(c);});
-    reader.on('end',function(){ el.src=URL.createObjectURL(new Blob(chunks)); el.load(); el.play().catch(function(){}); });
+    reader.on('data',function(c){
+      chunks.push(c);
+      if(!started){
+        started=true;
+        var blob=new Blob(chunks,{type:videoMime(file.name)});
+        var url=URL.createObjectURL(blob);
+        player._url=url;
+        el.src=url;
+        el.load();
+        el.play().catch(function(){});
+      } else {
+        var blob=new Blob(chunks,{type:videoMime(file.name)});
+        el.src=URL.createObjectURL(blob);
+        el.load();
+      }
+    });
+    reader.on('end',function(){
+      status.textContent='\u2713 Done \u2014 \u201c'+file.name+'\u201d fully downloaded ('+(Math.round(file.length/1048576)/1000)+' MB).';
+      el.currentTime=0;
+    });
+    reader.on('error',function(err){ status.textContent='Stream error: '+err; });
   });
+}
+function videoMime(name){
+  var ext=(name.split('.').pop()||'').toLowerCase();
+  if(ext==='mkv'||ext==='avi') return 'video/mp4';
+  if(ext==='webm') return 'video/webm';
+  if(ext==='mov') return 'video/quicktime';
+  return 'video/mp4';
 }
 function closePlayer(){
   var player=document.getElementById('player'); player.style.display='none';
   if(player._client){ try{player._client.destroy();}catch(e){} player._client=null; }
+  if(player._url) URL.revokeObjectURL(player._url);
   document.getElementById('pvideo').src='';
 }
 (function(){
