@@ -27,10 +27,10 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
 
-      - name: Scrape + generate feed and page
+      - name: Scrape + generate feed (data only, keep modern index.html)
         run: |
-          python build_hindi_feed.py --limit 60 --dh-limit 15 --json feed.json --html index.html
-          python -c "import json;d=json.load(open('feed.json'));dh=sum(1 for m in d if m.get('watchlist')=='DownloadHub');print(len(d),'titles (',dh,'via DownloadHub )')"
+          python build_hindi_feed.py --limit 88 --dh-limit 15 --json feed.json --html /dev/null
+          python -c "import json;d=json.load(open('feed.json'));dh=sum(1 for m in d if m.get('watchlist')=='DownloadHub');t=sum(1 for m in d if m.get('trailer'));print(len(d),'titles (',dh,'via DownloadHub, ',t,'trailers)')"
 
       - name: Commit fresh feed
         run: |
