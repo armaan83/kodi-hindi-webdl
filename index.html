@@ -22,7 +22,9 @@ header p{{color:var(--muted);margin:8px 0 0;font-size:14px}}
 #q:focus{{border-color:var(--gold)}}
 .sel{{background:#0f1f38;border:1px solid #1c3050;color:var(--text);font-size:13px;padding:10px 12px;border-radius:12px;outline:none}}
 #count{{color:var(--muted);font-size:13px;padding:0 20px;max-width:1240px;margin:6px auto;display:block}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:20px;max-width:1320px;margin:0 auto;padding:14px 20px 60px}}
+.grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;max-width:1320px;margin:0 auto;padding:14px 20px 60px}}
+@media(min-width:768px){{.grid{{grid-template-columns:repeat(3,1fr);gap:20px}}}}
+@media(min-width:1200px){{.grid{{grid-template-columns:repeat(4,1fr)}}}}
 .card{{position:relative;background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid #1c3050;border-radius:18px;overflow:hidden;display:flex;flex-direction:column;min-height:430px;transition:transform .18s ease,box-shadow .18s ease,border-color .18s}}
 .card.hide{{display:none}}
 .card:hover{{transform:translateY(-5px);box-shadow:0 16px 36px rgba(0,0,0,.55);border-color:var(--gold)}}
